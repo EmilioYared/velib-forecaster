@@ -34,7 +34,7 @@ To be filled in as workflows are added.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| CI | PR to `dev`, `staging`, `main` | Tests, lint, Docker build, container smoke test |
+| CI (`ci.yml`) | PR to `dev`, `staging`, `main` | Lint (`ruff`) and tests (`pytest`). Docker build and container smoke test are added with the app |
 | Staging | Push to `staging` | Start and test the release candidate container |
 | Deploy | Push to `main` | Deploy commit-tagged image, wait for readiness, live smoke test |
 | CT | `workflow_dispatch` with dataset version | Validate data, evaluate champion, retrain, promote or retain |
