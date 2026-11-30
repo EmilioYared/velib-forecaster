@@ -1,6 +1,6 @@
 # Vélib' Forecaster
 
-Predicts how many bikes a Paris Vélib' station will have in 30 minutes. The app shows the MLflow model version that served each prediction.
+Predicts how many bikes a Paris Vélib' station will have in 60 minutes. The app shows the MLflow model version that served each prediction.
 
 ## Branch flow
 
@@ -25,6 +25,8 @@ Rules:
    ```
 3. Push and open a PR into `dev`. Another teammate reviews and approves it.
 4. Keep feature branches small and merge them within a few days.
+
+The full working agreement is in [CONTRIBUTING.md](CONTRIBUTING.md). The team is listed in [TEAM.md](TEAM.md).
 
 ## Workflow triggers
 
