@@ -8,7 +8,7 @@ import pytest
 import requests
 
 from collector import collect as collect_module
-from collector.collect import blob_name, collect, encode, main
+from collector.collect import blob_name, collect, encode, feed_session, main
 from collector.feed import FeedError, build_snapshot
 from collector.storage import StorageError
 
@@ -45,6 +45,20 @@ class TestBlobName:
         local = datetime(2026, 12, 1, 0, 30, tzinfo=paris)
 
         assert blob_name(local) == "raw/2026/11/30/2330.json.gz"
+
+
+class TestFeedSession:
+    def test_transient_errors_are_retried_with_backoff(self):
+        retry = feed_session().get_adapter("https://example.org").max_retries
+
+        assert retry.total == 3
+        assert retry.backoff_factor == 2
+        assert {502, 503, 504} <= set(retry.status_forcelist)
+
+    def test_only_reads_are_retried(self):
+        retry = feed_session().get_adapter("https://example.org").max_retries
+
+        assert set(retry.allowed_methods) == {"GET"}
 
 
 class TestCollect:

@@ -15,22 +15,39 @@ from datetime import UTC, datetime
 from typing import Any, Protocol
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 from collector.feed import FeedError, Snapshot, build_snapshot
 from collector.storage import BlobContainer, ConfigError, StorageError
 
 DEFAULT_GBFS_BASE_URL = "https://velib-metropole-opendata.smovengo.cloud/opendata/Velib_Metropole"
 TIMEOUT_SECONDS = 30
+FEED_RETRIES = 3
 
 
 class Uploader(Protocol):
     def upload(self, name: str, data: bytes, content_type: str) -> None: ...
 
 
+def feed_session() -> requests.Session:
+    """A session that retries transient feed failures, so one 502 does not cost a snapshot."""
+    retry = Retry(
+        total=FEED_RETRIES,
+        backoff_factor=2,
+        status_forcelist=(500, 502, 503, 504),
+        allowed_methods=("GET",),
+    )
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+    return session
+
+
 def fetch_json(url: str) -> Any:
-    response = requests.get(url, timeout=TIMEOUT_SECONDS)
-    response.raise_for_status()
-    return response.json()
+    with feed_session() as session:
+        response = session.get(url, timeout=TIMEOUT_SECONDS)
+        response.raise_for_status()
+        return response.json()
 
 
 def blob_name(fetched_at: datetime) -> str:
