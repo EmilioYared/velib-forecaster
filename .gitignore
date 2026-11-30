@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets and local config
+.env
+*.pem
+.dvc/config.local
+
+# Data and models (tracked by DVC / MLflow, never Git)
+data/raw/
+data/snapshots/
+*.parquet
+*.csv
+mlruns/
+mlartifacts/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
