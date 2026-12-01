@@ -11,6 +11,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  PYTHON_VERSION: "3.12"
+
 jobs:
   lint:
     name: Lint
@@ -19,12 +22,26 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: requirements-dev.txt
-      - run: pip install -r requirements-dev.txt
+          python-version: ${{ env.PYTHON_VERSION }}
+      - run: pip install "$(grep '^ruff==' requirements-dev.txt)"
       - run: ruff check .
       - run: ruff format --check .
+
+  types:
+    name: Types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            app/requirements.txt
+            collector/requirements.txt
+      - run: pip install -r requirements-dev.txt
+      - run: mypy
 
   test:
     name: Tests
@@ -33,8 +50,60 @@ jobs:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: ${{ env.PYTHON_VERSION }}
           cache: pip
-          cache-dependency-path: requirements-dev.txt
+          cache-dependency-path: |
+            requirements-dev.txt
+            app/requirements.txt
+            collector/requirements.txt
       - run: pip install -r requirements-dev.txt
-      - run: pytest
+      - name: Run the test suite with coverage
+        run: pytest --cov --cov-report=term
+      - name: Publish the coverage table
+        if: always()
+        run: coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY" || true
+
+  docker:
+    name: Docker build and smoke test
+    runs-on: ubuntu-latest
+    env:
+      IMAGE: velib-forecaster:${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: app/requirements.txt
+
+      - name: Build the image
+        run: docker build --tag "$IMAGE" .
+
+      - name: Check what is inside the image
+        run: |
+          test "$(docker run --rm "$IMAGE" id -u)" = "10001"
+          docker run --rm "$IMAGE" sh -c 'ls -A /srv /srv/ml'
+          if docker run --rm "$IMAGE" sh -c 'ls -d /srv/tests /srv/collector /srv/.git /srv/.env /srv/data 2>/dev/null' | grep .; then
+            echo "development files found in the image" && exit 1
+          fi
+          size_mb=$(( $(docker image inspect "$IMAGE" --format '{{.Size}}') / 1000000 ))
+          echo "Image size: ${size_mb} MB" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the test model
+        run: |
+          pip install -r app/requirements.txt
+          python -m scripts.make_test_model build/test-model
+
+      - name: Start the container with the test model
+        run: |
+          docker run --detach --name app --publish 8000:8000 \
+            --env MODEL_SOURCE=local --env MODEL_PATH=/models/test-model \
+            --volume "$PWD/build/test-model:/models/test-model:ro" \
+            "$IMAGE"
+
+      - name: Smoke test
+        run: python scripts/smoke_test.py http://localhost:8000 --station 1001 --expect-version test-1
+
+      - name: Container logs
+        if: always()
+        run: docker logs app || true

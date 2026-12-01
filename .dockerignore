@@ -1,0 +1,12 @@
+# Allowlist: nothing enters the build context unless it is re-included below.
+*
+
+!app
+!ml
+ml/*
+!ml/__init__.py
+!ml/model.py
+
+**/__pycache__
+**/*.pyc
+app/requirements-*.txt
