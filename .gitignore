@@ -23,3 +23,8 @@ mlartifacts/
 .DS_Store
 .vscode/
 .idea/
+
+# Local builds and reports
+.coverage
+htmlcov/
+build/
