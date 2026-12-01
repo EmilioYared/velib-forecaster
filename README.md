@@ -41,6 +41,52 @@ To be filled in as workflows are added.
 | CT | `workflow_dispatch` with dataset version | Validate data, evaluate champion, retrain, promote or retain |
 | Rollback | `workflow_dispatch` with model version | Move `champion` to a previous version and verify |
 
+## The app
+
+A FastAPI service that predicts the number of bikes at a station 60 minutes ahead.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /predict` | Prediction for one station. Send only `station_id` to use the station's live state, or add `bikes` and `docks` for a what-if |
+| `GET /model-info` | Name, version, alias, run id and dataset version of the loaded model |
+| `GET /ready` | 200 only when the approved model is loaded and has made a test prediction, otherwise 503 with the reason |
+| `GET /health` | 200 while the process is alive |
+| `GET /docs` | Interactive API documentation |
+
+The model comes from the MLflow Model Registry: the app resolves the `champion` alias to a concrete version at start-up and loads that version. If the registry is unreachable the app stays up, answers 503 on `/ready`, and retries.
+
+Sample input and output:
+
+```bash
+curl -X POST http://localhost:8000/predict -H "Content-Type: application/json"      -d '{"station_id": 1001, "bikes": 4, "docks": 16}'
+```
+
+```json
+{"station_id": 1001, "current_bikes": 4, "capacity": 20, "predicted_bikes": 6.0,
+ "horizon_minutes": 60, "predicted_for": "2026-12-01T17:35:55Z", "input_source": "request",
+ "model": {"name": "velib-forecaster", "version": "test-1"}}
+```
+
+Errors: 422 for a malformed or out-of-range body, 404 for a station the model does not know, 409 when the station is not reporting in the live feed, 503 when the model is not ready or the live feed is down.
+
+Settings, all from the environment (see `.env.example`):
+
+| Variable | Purpose |
+|---|---|
+| `MODEL_SOURCE` | `registry` (default) or `local` |
+| `MLFLOW_TRACKING_URI` | Registry address. Required for `registry` |
+| `MODEL_NAME`, `MODEL_ALIAS` | Registered model and alias. Defaults: `velib-forecaster`, `champion` |
+| `MODEL_PATH` | Model directory. Required for `local` |
+| `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` | Registry credentials (secret) |
+
+Run it locally with the synthetic test model:
+
+```bash
+pip install -r requirements-dev.txt
+python -m scripts.make_test_model build/test-model
+MODEL_SOURCE=local MODEL_PATH=build/test-model uvicorn app.main:create_app --factory
+```
+
 ## Collector
 
 The collector saves one snapshot of all stations every 15 minutes to `raw/YYYY/MM/DD/HHMM.json.gz` (UTC) in Azure Blob Storage. It validates the feed before it writes: a stale, too small or mostly malformed feed is refused and nothing is uploaded.
@@ -68,5 +114,6 @@ python -m collector.coverage --date 2026-12-01   # coverage of one UTC day
 - `app/`: web app and inference service
 - `ml/`: training, evaluation, promotion rules, data and experiment READMEs
 - `collector/`: scheduled Vélib' snapshot collector
+- `scripts/`: test model builder and smoke test
 - `tests/`: automated tests
 - `.github/workflows/`: GitHub Actions
