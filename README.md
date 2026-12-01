@@ -34,7 +34,7 @@ To be filled in as workflows are added.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| CI (`ci.yml`) | PR to `dev`, `staging`, `main` | Lint (`ruff`) and tests (`pytest`). Docker build and container smoke test are added with the app |
+| CI (`ci.yml`) | PR to `dev`, `staging`, `main` | Four required jobs: **Lint** (`ruff`), **Types** (`mypy`), **Tests** (`pytest`, coverage at least 85%), **Docker build and smoke test** (build the image, start it with a test model, wait for `/ready`, make a real prediction and check the model version) |
 | Collect (`collect.yml`) | Every 15 minutes (cron) and `workflow_dispatch` | Fetch the live Vélib' feeds, validate them, store one snapshot in Azure Blob Storage, report the day's coverage |
 | Staging | Push to `staging` | Start and test the release candidate container |
 | Deploy | Push to `main` | Deploy commit-tagged image, wait for readiness, live smoke test |
@@ -85,6 +85,17 @@ Run it locally with the synthetic test model:
 pip install -r requirements-dev.txt
 python -m scripts.make_test_model build/test-model
 MODEL_SOURCE=local MODEL_PATH=build/test-model uvicorn app.main:create_app --factory
+```
+
+### Docker
+
+The image holds only the serving code and its dependencies. The model is fetched from the registry at start-up, so the same image serves any approved version.
+
+```bash
+python -m scripts.make_test_model build/test-model
+cp .env.example .env
+docker compose up --build
+python scripts/smoke_test.py http://localhost:8000 --station 1001 --expect-version test-1
 ```
 
 ## Collector
