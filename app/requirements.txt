@@ -1,0 +1,10 @@
+mlflow-skinny==2.22.5
+scikit-learn==1.6.1
+numpy==2.2.6
+pandas==2.2.3
+tzdata==2025.2
+fastapi==0.115.12
+uvicorn==0.34.3
+pydantic==2.14.4
+pydantic-settings==2.4.0
+requests==2.32.3
