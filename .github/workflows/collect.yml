@@ -2,8 +2,8 @@ name: Collect
 
 on:
   schedule:
-    # Every 15 minutes, off the top of the hour where scheduled runs are delayed the most.
-    - cron: "7,22,37,52 * * * *"
+    # Every 15 minutes, away from the top of the hour where scheduled runs are delayed the most.
+    - cron: "3,18,33,48 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -23,8 +23,8 @@ jobs:
       AZURE_STORAGE_CONTAINER: ${{ vars.AZURE_STORAGE_CONTAINER }}
       AZURE_STORAGE_SAS_TOKEN: ${{ secrets.AZURE_STORAGE_SAS_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
