@@ -1,0 +1,14 @@
+# Local development. Build the test model first:
+#   python -m scripts.make_test_model build/test-model
+#   cp .env.example .env
+#   docker compose up --build
+services:
+  app:
+    build: .
+    image: velib-forecaster:local
+    env_file: .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./build/test-model:/models/test-model:ro
+    restart: unless-stopped
