@@ -113,4 +113,4 @@ def test_model_info_describes_the_loaded_model(client):
 
 
 def test_health_does_not_depend_on_the_model(client):
-    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/health").json()["status"] == "ok"

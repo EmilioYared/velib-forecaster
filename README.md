@@ -50,7 +50,8 @@ A FastAPI service that predicts the number of bikes at a station 60 minutes ahea
 | `POST /predict` | Prediction for one station. Send only `station_id` to use the station's live state, or add `bikes` and `docks` for a what-if |
 | `GET /model-info` | Name, version, alias, run id and dataset version of the loaded model |
 | `GET /ready` | 200 only when the approved model is loaded and has made a test prediction, otherwise 503 with the reason |
-| `GET /health` | 200 while the process is alive |
+| `GET /health` | 200 while the process is alive, with the build revision that is running |
+| `POST /admin/reload` | Load the current champion and switch to it only if it can predict. Needs the `X-Admin-Token` header. Used by the training and rollback workflows |
 | `GET /docs` | Interactive API documentation |
 
 The model comes from the MLflow Model Registry: the app resolves the `champion` alias to a concrete version at start-up and loads that version. If the registry is unreachable the app stays up, answers 503 on `/ready`, and retries.
@@ -78,6 +79,8 @@ Settings, all from the environment (see `.env.example`):
 | `MODEL_NAME`, `MODEL_ALIAS` | Registered model and alias. Defaults: `velib-forecaster`, `champion` |
 | `MODEL_PATH` | Model directory. Required for `local` |
 | `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` | Registry credentials (secret) |
+| `ADMIN_TOKEN` | Shared secret for `/admin/reload` (secret). The endpoint is disabled when unset |
+| `APP_REVISION` | Build revision shown by `/health`. Set in the image |
 
 Run it locally with the synthetic test model:
 

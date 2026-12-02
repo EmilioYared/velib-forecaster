@@ -45,6 +45,23 @@ def wait_until_ready(base: str, timeout: float) -> Any:
     raise SystemExit(f"FAIL: not ready after {timeout:.0f}s, last answer: {last}")
 
 
+def wait_for_revision(base: str, revision: str, timeout: float) -> None:
+    """A deploy takes time to go live. Wait until the expected build answers."""
+    deadline = time.monotonic() + timeout
+    last: Any = None
+    while time.monotonic() < deadline:
+        try:
+            status, body = call(f"{base}/health")
+            last = body
+            if status == 200 and isinstance(body, dict) and body.get("revision") == revision:
+                print(f"ok: build revision {revision} is serving")
+                return
+        except OSError as error:
+            last = repr(error)
+        time.sleep(5)
+    raise SystemExit(f"FAIL: revision {revision} not serving after {timeout:.0f}s, last: {last}")
+
+
 def check(condition: bool, message: str) -> None:
     if not condition:
         raise SystemExit(f"FAIL: {message}")
@@ -56,11 +73,14 @@ def main() -> int:
     parser.add_argument("base_url")
     parser.add_argument("--station", type=int, required=True)
     parser.add_argument("--expect-version", help="fail unless this model version is serving")
+    parser.add_argument("--expect-revision", help="wait until this build revision is serving")
     parser.add_argument("--ready-timeout", type=float, default=120)
     parser.add_argument("--live", action="store_true", help="use the station's live state")
     args = parser.parse_args()
     base = args.base_url.rstrip("/")
 
+    if args.expect_revision:
+        wait_for_revision(base, args.expect_revision, args.ready_timeout)
     ready = wait_until_ready(base, args.ready_timeout)
     print(f"ok: ready, model version {ready['model_version']}")
 
