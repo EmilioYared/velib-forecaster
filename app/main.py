@@ -174,7 +174,8 @@ def create_app(
         if expected is None:
             raise HTTPException(status_code=403, detail="reload is disabled: no admin token set")
         given = (x_admin_token or "").encode()
-        if not hmac.compare_digest(given, expected.get_secret_value().encode()):
+        secret = expected.get_secret_value().encode()
+        if not given or not hmac.compare_digest(given, secret):
             raise HTTPException(status_code=401, detail="invalid admin token")
 
         previous = state.model.version if state.model else None
