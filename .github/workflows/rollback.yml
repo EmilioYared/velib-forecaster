@@ -1,0 +1,86 @@
+name: Rollback
+
+# Switch the champion back to a previously approved model version, refresh the live app and
+# verify it. Refused, with nothing changed, for a version that does not exist or was never approved.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Approved model version to restore, for example 1
+        required: true
+        type: string
+      model_name:
+        description: Registered model
+        required: true
+        type: choice
+        default: velib-forecaster
+        options: [velib-forecaster, velib-forecaster-staging]
+      reason:
+        description: Why this rollback is needed
+        required: true
+        type: string
+        default: manual rollback
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ct-${{ inputs.model_name }}
+  cancel-in-progress: false
+
+env:
+  MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+  MLFLOW_TRACKING_USERNAME: ${{ vars.DAGSHUB_USERNAME }}
+  MLFLOW_TRACKING_PASSWORD: ${{ secrets.DAGSHUB_TOKEN }}
+  APP_URL: ${{ vars.APP_URL }}
+  ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+
+jobs:
+  rollback:
+    name: Restore an approved version
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install $(grep -E '^(mlflow-skinny|pandas|numpy)==' app/requirements.txt)
+
+      - name: Move the champion alias
+        env:
+          VERSION: ${{ inputs.version }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          python -m ml.rollback "$VERSION" --model-name "${{ inputs.model_name }}" --reason "$REASON"
+          cat rollback.json
+
+      - name: Ask the app to load the restored version
+        if: inputs.model_name == vars.MODEL_NAME
+        env:
+          VERSION: ${{ inputs.version }}
+        run: python3 scripts/refresh_model.py "$APP_URL" --expect-version "$VERSION"
+
+      - name: Verify the restored version with a live prediction
+        if: inputs.model_name == vars.MODEL_NAME
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 scripts/smoke_test.py "$APP_URL" --station 213688169 \
+            --expect-version "$VERSION" --ready-timeout 300
+
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f rollback.json ]; then
+            python3 -c "import json; r = json.load(open('rollback.json')); print(f\"## Rolled back {r['model_name']}: version {r['champion_before']} -> {r['champion_after']}\n\nReason: {r['reason']}\n\nMLflow run: {r['run_id']}\")" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## Rollback refused. The champion was not changed." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rollback-${{ inputs.model_name }}-${{ github.run_number }}
+          path: rollback.json
+          if-no-files-found: ignore

@@ -35,6 +35,7 @@ jobs:
     outputs:
       outcome: ${{ steps.pipeline.outputs.outcome }}
       champion: ${{ steps.pipeline.outputs.champion }}
+      previous: ${{ steps.pipeline.outputs.previous }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -64,6 +65,7 @@ jobs:
           cat decision.json
           echo "outcome=$(python -c "import json; print(json.load(open('decision.json'))['outcome'])")" >> "$GITHUB_OUTPUT"
           echo "champion=$(python -c "import json; print(json.load(open('decision.json'))['champion_after'])")" >> "$GITHUB_OUTPUT"
+          echo "previous=$(python -c "import json; print(json.load(open('decision.json'))['champion_before']['version'] or '')")" >> "$GITHUB_OUTPUT"
 
       - name: Publish the decision
         if: always()
@@ -80,3 +82,42 @@ jobs:
           name: decision-${{ inputs.model_name }}-${{ inputs.dataset_version }}-${{ github.run_number }}
           path: decision.json
           if-no-files-found: ignore
+
+  refresh:
+    name: Refresh the live app and verify
+    needs: train
+    # Only a promotion on the production model changes what the live site must serve.
+    if: needs.train.outputs.outcome == 'promoted' && inputs.model_name == vars.MODEL_NAME
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      APP_URL: ${{ vars.APP_URL }}
+      ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
+      NEW_VERSION: ${{ needs.train.outputs.champion }}
+      PREVIOUS_VERSION: ${{ needs.train.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Ask the app to load the new champion
+        id: reload
+        run: python3 scripts/refresh_model.py "$APP_URL" --expect-version "$NEW_VERSION"
+
+      - name: Verify the version with a live prediction
+        id: verify
+        run: |
+          python3 scripts/smoke_test.py "$APP_URL" --station 213688169             --expect-version "$NEW_VERSION" --ready-timeout 300
+          echo "## Live site now serves version $NEW_VERSION" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-python@v6
+        if: failure() && env.PREVIOUS_VERSION != ''
+        with:
+          python-version: "3.12"
+
+      - name: Restore the previous champion
+        if: failure() && env.PREVIOUS_VERSION != ''
+        run: |
+          echo "::error::The live site did not serve version $NEW_VERSION. Restoring version $PREVIOUS_VERSION."
+          pip install $(grep -E '^(mlflow-skinny|pandas|numpy)==' app/requirements.txt)
+          python -m ml.rollback "$PREVIOUS_VERSION" --model-name "${{ inputs.model_name }}"             --reason "automatic: live verification failed after promoting version $NEW_VERSION"
+          python3 scripts/refresh_model.py "$APP_URL" --expect-version "$PREVIOUS_VERSION"
+          echo "## Promotion undone: the live site is back on version $PREVIOUS_VERSION" >> "$GITHUB_STEP_SUMMARY"
