@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -217,6 +218,10 @@ def main() -> None:
     parser.add_argument("--run-name", default="training")
     parser.add_argument("--no-log", action="store_true", help="train and print metrics only")
     args = parser.parse_args()
+    # MLflow prints a run link with an emoji, which a Windows console cannot encode by default.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
     params = load_params()
     model, result = train_on(args.dataset_dir, params)
