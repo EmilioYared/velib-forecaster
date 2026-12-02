@@ -1,0 +1,38 @@
+name: Collect
+
+on:
+  schedule:
+    # Backup only. GitHub drops most scheduled runs here, so an Azure timer starts this
+    # workflow through workflow_dispatch every 15 minutes (infra/collect-trigger.json).
+    - cron: "3,18,33,48 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    name: Collect snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      AZURE_STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT }}
+      AZURE_STORAGE_CONTAINER: ${{ vars.AZURE_STORAGE_CONTAINER }}
+      AZURE_STORAGE_SAS_TOKEN: ${{ secrets.AZURE_STORAGE_SAS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: collector/requirements.txt
+      - run: pip install -r collector/requirements.txt
+      - name: Fetch, validate and store one snapshot
+        run: python -m collector.collect
+      - name: Report today's coverage
+        if: always()
+        run: python -m collector.coverage --date "$(date -u +%F)"

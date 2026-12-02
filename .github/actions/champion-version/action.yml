@@ -1,0 +1,37 @@
+name: Champion version
+description: Resolve the champion alias of a registered model to a concrete version number.
+inputs:
+  model-name:
+    description: Registered model name
+    required: true
+  tracking-uri:
+    description: MLflow tracking URI
+    required: true
+  username:
+    description: Registry user
+    required: true
+  password:
+    description: Registry token
+    required: true
+outputs:
+  version:
+    description: The version the champion alias points to
+    value: ${{ steps.resolve.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - id: resolve
+      shell: bash
+      env:
+        MODEL_NAME: ${{ inputs.model-name }}
+        TRACKING_URI: ${{ inputs.tracking-uri }}
+        REGISTRY_USER: ${{ inputs.username }}
+        REGISTRY_PASSWORD: ${{ inputs.password }}
+      run: |
+        version=$(curl --silent --show-error --fail --user "$REGISTRY_USER:$REGISTRY_PASSWORD" \
+          --get "$TRACKING_URI/api/2.0/mlflow/registered-models/alias" \
+          --data-urlencode "name=$MODEL_NAME" --data-urlencode "alias=champion" \
+          | python3 -c "import json, sys; print(json.load(sys.stdin)['model_version']['version'])")
+        test -n "$version"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "champion of $MODEL_NAME is version $version"

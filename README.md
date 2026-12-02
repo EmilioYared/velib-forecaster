@@ -1,6 +1,6 @@
 # Vélib' Forecaster
 
-Predicts how many bikes a Paris Vélib' station will have in 30 minutes. The app shows the MLflow model version that served each prediction.
+Predicts how many bikes a Paris Vélib' station will have in 60 minutes. The app shows the MLflow model version that served each prediction.
 
 ## Branch flow
 
@@ -26,22 +26,116 @@ Rules:
 3. Push and open a PR into `dev`. Another teammate reviews and approves it.
 4. Keep feature branches small and merge them within a few days.
 
+The full working agreement is in [CONTRIBUTING.md](CONTRIBUTING.md). The team is listed in [TEAM.md](TEAM.md).
+
 ## Workflow triggers
 
 To be filled in as workflows are added.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| CI | PR to `dev`, `staging`, `main` | Tests, lint, Docker build, container smoke test |
-| Staging | Push to `staging` | Start and test the release candidate container |
-| Deploy | Push to `main` | Deploy commit-tagged image, wait for readiness, live smoke test |
-| CT | `workflow_dispatch` with dataset version | Validate data, evaluate champion, retrain, promote or retain |
+| CI (`ci.yml`) | PR to `dev`, `staging`, `main` | Four required jobs: **Lint** (`ruff`), **Types** (`mypy`), **Tests** (`pytest`, coverage at least 85%), **Docker build and smoke test** (build the image, start it with a test model, wait for `/ready`, make a real prediction and check the model version) |
+| Collect (`collect.yml`) | `workflow_dispatch`, started every 15 minutes by an Azure timer (`infra/collect-trigger.json`). The cron line is a backup | Fetch the live Vélib' feeds, validate them, store one snapshot in Azure Blob Storage, report the day's coverage |
+| Staging (`staging.yml`) | Push to `staging` | Build the image once, start it against the real registry with the staging model, smoke test it, check the reload endpoint, then publish it to GHCR tagged with the commit SHA |
+| Deploy (`deploy.yml`) | Push to `main` | Reuse the image validated in staging, deploy it to Render, wait for readiness, smoke test the live URL with a real prediction and the expected model version, roll back to the previous image if that fails |
+| Continuous training (`ct.yml`) | `workflow_dispatch` with a dataset version and a model name | Pull the dataset from Azure, validate the contract, score the champion on the hold-out, apply the retraining rule, train a candidate, compare on the same rows, promote or retain. Publishes `decision.json` |
 | Rollback | `workflow_dispatch` with model version | Move `champion` to a previous version and verify |
+
+## The app
+
+A FastAPI service that predicts the number of bikes at a station 60 minutes ahead.
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /predict` | Prediction for one station. Send only `station_id` to use the station's live state, or add `bikes` and `docks` for a what-if |
+| `GET /model-info` | Name, version, alias, run id and dataset version of the loaded model |
+| `GET /ready` | 200 only when the approved model is loaded and has made a test prediction, otherwise 503 with the reason |
+| `GET /health` | 200 while the process is alive, with the build revision that is running |
+| `POST /admin/reload` | Load the current champion and switch to it only if it can predict. Needs the `X-Admin-Token` header. Used by the training and rollback workflows |
+| `GET /docs` | Interactive API documentation |
+
+The model comes from the MLflow Model Registry: the app resolves the `champion` alias to a concrete version at start-up and loads that version. If the registry is unreachable the app stays up, answers 503 on `/ready`, and retries.
+
+Sample input and output:
+
+```bash
+curl -X POST http://localhost:8000/predict -H "Content-Type: application/json"      -d '{"station_id": 1001, "bikes": 4, "docks": 16}'
+```
+
+```json
+{"station_id": 1001, "current_bikes": 4, "capacity": 20, "predicted_bikes": 6.0,
+ "horizon_minutes": 60, "predicted_for": "2026-12-01T17:35:55Z", "input_source": "request",
+ "model": {"name": "velib-forecaster", "version": "test-1"}}
+```
+
+Errors: 422 for a malformed or out-of-range body, 404 for a station the model does not know, 409 when the station is not reporting in the live feed, 503 when the model is not ready or the live feed is down.
+
+Settings, all from the environment (see `.env.example`):
+
+| Variable | Purpose |
+|---|---|
+| `MODEL_SOURCE` | `registry` (default) or `local` |
+| `MLFLOW_TRACKING_URI` | Registry address. Required for `registry` |
+| `MODEL_NAME`, `MODEL_ALIAS` | Registered model and alias. Defaults: `velib-forecaster`, `champion` |
+| `MODEL_PATH` | Model directory. Required for `local` |
+| `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` | Registry credentials (secret) |
+| `ADMIN_TOKEN` | Shared secret for `/admin/reload` (secret). The endpoint is disabled when unset |
+| `APP_REVISION` | Build revision shown by `/health`. Set in the image |
+
+Run it locally with the synthetic test model:
+
+```bash
+pip install -r requirements-dev.txt
+python -m scripts.make_test_model build/test-model
+MODEL_SOURCE=local MODEL_PATH=build/test-model uvicorn app.main:create_app --factory
+```
+
+### Docker
+
+The image holds only the serving code and its dependencies. The model is fetched from the registry at start-up, so the same image serves any approved version.
+
+```bash
+python -m scripts.make_test_model build/test-model
+cp .env.example .env
+docker compose up --build
+python scripts/smoke_test.py http://localhost:8000 --station 1001 --expect-version test-1
+```
+
+## Collector
+
+The collector saves one snapshot of all stations every 15 minutes to `raw/YYYY/MM/DD/HHMM.json.gz` (UTC) in Azure Blob Storage. It validates the feed before it writes: a stale, too small or mostly malformed feed is refused and nothing is uploaded.
+
+**Why the schedule lives in Azure.** GitHub treats scheduled workflows as best effort. In the first 26 hours it started this one once instead of about a hundred times, and re-registering the schedule under the repository owner changed nothing. The work still runs in GitHub Actions; only the clock moved. An Azure Logic App calls the workflow's manual trigger every 15 minutes with a token that can start workflows in this repository and nothing else. The coverage report shows how many of the 96 daily slots were filled.
+
+```bash
+az deployment group create -g velib-forecaster-rg --name collect-trigger    --template-file infra/collect-trigger.json --parameters githubToken=<token>
+```
+
+Settings, all from the environment:
+
+| Variable | Purpose |
+|---|---|
+| `AZURE_STORAGE_ACCOUNT` | Storage account name |
+| `AZURE_STORAGE_CONTAINER` | Container name |
+| `AZURE_STORAGE_SAS_TOKEN` | Container SAS token (secret) |
+| `GBFS_BASE_URL` | Optional. Overrides the feed location |
+
+```bash
+pip install -r requirements-dev.txt
+pytest                                           # tests, no network needed
+python -m collector.collect                      # store one snapshot
+python -m collector.coverage --date 2026-12-01   # coverage of one UTC day
+```
+
+Deployment details, the twelve factors and how to reproduce a deployment are in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Layout
 
 - `app/`: web app and inference service
-- `ml/`: training, evaluation, promotion rules, data and experiment READMEs
+- `ml/`: model, dataset builds, data contract, training, promotion rules. Data is documented in [ml/README_data.md](ml/README_data.md), the metric, gates and runs in [ml/README_experiments.md](ml/README_experiments.md)
+- `data/`: DVC pointers to the dataset versions stored in Azure
 - `collector/`: scheduled Vélib' snapshot collector
+- `infra/`: Azure resources as code (collector timer)
+- `scripts/`: test model builder and smoke test
 - `tests/`: automated tests
 - `.github/workflows/`: GitHub Actions
