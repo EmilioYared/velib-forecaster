@@ -36,8 +36,8 @@ To be filled in as workflows are added.
 |---|---|---|
 | CI (`ci.yml`) | PR to `dev`, `staging`, `main` | Four required jobs: **Lint** (`ruff`), **Types** (`mypy`), **Tests** (`pytest`, coverage at least 85%), **Docker build and smoke test** (build the image, start it with a test model, wait for `/ready`, make a real prediction and check the model version) |
 | Collect (`collect.yml`) | `workflow_dispatch`, started every 15 minutes by an Azure timer (`infra/collect-trigger.json`). The cron line is a backup | Fetch the live Vélib' feeds, validate them, store one snapshot in Azure Blob Storage, report the day's coverage |
-| Staging | Push to `staging` | Start and test the release candidate container |
-| Deploy | Push to `main` | Deploy commit-tagged image, wait for readiness, live smoke test |
+| Staging (`staging.yml`) | Push to `staging` | Build the image once, start it against the real registry with the staging model, smoke test it, check the reload endpoint, then publish it to GHCR tagged with the commit SHA |
+| Deploy (`deploy.yml`) | Push to `main` | Reuse the image validated in staging, deploy it to Render, wait for readiness, smoke test the live URL with a real prediction and the expected model version, roll back to the previous image if that fails |
 | Continuous training (`ct.yml`) | `workflow_dispatch` with a dataset version and a model name | Pull the dataset from Azure, validate the contract, score the champion on the hold-out, apply the retraining rule, train a candidate, compare on the same rows, promote or retain. Publishes `decision.json` |
 | Rollback | `workflow_dispatch` with model version | Move `champion` to a previous version and verify |
 
@@ -126,6 +126,8 @@ pytest                                           # tests, no network needed
 python -m collector.collect                      # store one snapshot
 python -m collector.coverage --date 2026-12-01   # coverage of one UTC day
 ```
+
+Deployment details, the twelve factors and how to reproduce a deployment are in [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Layout
 
