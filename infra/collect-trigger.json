@@ -1,0 +1,69 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "Timer that starts the Collect workflow every 15 minutes. GitHub's own scheduler dropped almost every run, so the schedule lives here and the work stays in GitHub Actions."
+  },
+  "parameters": {
+    "name": { "type": "string", "defaultValue": "velib-collect-trigger" },
+    "location": { "type": "string", "defaultValue": "[resourceGroup().location]" },
+    "repository": { "type": "string", "defaultValue": "EmilioYared/velib-forecaster" },
+    "workflowFile": { "type": "string", "defaultValue": "collect.yml" },
+    "ref": { "type": "string", "defaultValue": "dev" },
+    "intervalMinutes": { "type": "int", "defaultValue": 15, "minValue": 5 },
+    "githubToken": {
+      "type": "securestring",
+      "metadata": { "description": "Fine-grained token for this repository only, with Actions read and write." }
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Logic/workflows",
+      "apiVersion": "2019-05-01",
+      "name": "[parameters('name')]",
+      "location": "[parameters('location')]",
+      "tags": { "project": "velib-forecaster" },
+      "properties": {
+        "state": "Enabled",
+        "parameters": {
+          "githubToken": { "value": "[parameters('githubToken')]" }
+        },
+        "definition": {
+          "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "githubToken": { "type": "securestring" }
+          },
+          "triggers": {
+            "Every_15_minutes": {
+              "type": "Recurrence",
+              "recurrence": { "frequency": "Minute", "interval": "[parameters('intervalMinutes')]" }
+            }
+          },
+          "actions": {
+            "Start_the_Collect_workflow": {
+              "type": "Http",
+              "runAfter": {},
+              "runtimeConfiguration": { "secureData": { "properties": ["inputs"] } },
+              "inputs": {
+                "method": "POST",
+                "uri": "[format('https://api.github.com/repos/{0}/actions/workflows/{1}/dispatches', parameters('repository'), parameters('workflowFile'))]",
+                "headers": {
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": "Bearer @{parameters('githubToken')}",
+                  "User-Agent": "velib-collect-trigger",
+                  "X-GitHub-Api-Version": "2022-11-28"
+                },
+                "body": { "ref": "[parameters('ref')]" },
+                "retryPolicy": { "type": "exponential", "count": 3, "interval": "PT20S" }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "outputs": {
+    "workflowId": { "type": "string", "value": "[resourceId('Microsoft.Logic/workflows', parameters('name'))]" }
+  }
+}

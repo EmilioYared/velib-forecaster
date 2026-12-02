@@ -35,7 +35,7 @@ To be filled in as workflows are added.
 | Workflow | Trigger | What it does |
 |---|---|---|
 | CI (`ci.yml`) | PR to `dev`, `staging`, `main` | Four required jobs: **Lint** (`ruff`), **Types** (`mypy`), **Tests** (`pytest`, coverage at least 85%), **Docker build and smoke test** (build the image, start it with a test model, wait for `/ready`, make a real prediction and check the model version) |
-| Collect (`collect.yml`) | Every 15 minutes (cron) and `workflow_dispatch` | Fetch the live Vélib' feeds, validate them, store one snapshot in Azure Blob Storage, report the day's coverage |
+| Collect (`collect.yml`) | `workflow_dispatch`, started every 15 minutes by an Azure timer (`infra/collect-trigger.json`). The cron line is a backup | Fetch the live Vélib' feeds, validate them, store one snapshot in Azure Blob Storage, report the day's coverage |
 | Staging | Push to `staging` | Start and test the release candidate container |
 | Deploy | Push to `main` | Deploy commit-tagged image, wait for readiness, live smoke test |
 | CT | `workflow_dispatch` with dataset version | Validate data, evaluate champion, retrain, promote or retain |
@@ -102,7 +102,11 @@ python scripts/smoke_test.py http://localhost:8000 --station 1001 --expect-versi
 
 The collector saves one snapshot of all stations every 15 minutes to `raw/YYYY/MM/DD/HHMM.json.gz` (UTC) in Azure Blob Storage. It validates the feed before it writes: a stale, too small or mostly malformed feed is refused and nothing is uploaded.
 
-Scheduled workflows run from the default branch (`dev`). GitHub can delay or skip scheduled runs, so the coverage report shows how many of the 96 daily slots were filled.
+**Why the schedule lives in Azure.** GitHub treats scheduled workflows as best effort. In the first 26 hours it started this one once instead of about a hundred times, and re-registering the schedule under the repository owner changed nothing. The work still runs in GitHub Actions; only the clock moved. An Azure Logic App calls the workflow's manual trigger every 15 minutes with a token that can start workflows in this repository and nothing else. The coverage report shows how many of the 96 daily slots were filled.
+
+```bash
+az deployment group create -g velib-forecaster-rg --name collect-trigger    --template-file infra/collect-trigger.json --parameters githubToken=<token>
+```
 
 Settings, all from the environment:
 
@@ -125,6 +129,7 @@ python -m collector.coverage --date 2026-12-01   # coverage of one UTC day
 - `app/`: web app and inference service
 - `ml/`: training, evaluation, promotion rules, data and experiment READMEs
 - `collector/`: scheduled Vélib' snapshot collector
+- `infra/`: Azure resources as code (collector timer)
 - `scripts/`: test model builder and smoke test
 - `tests/`: automated tests
 - `.github/workflows/`: GitHub Actions
