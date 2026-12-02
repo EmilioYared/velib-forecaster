@@ -1,0 +1,4 @@
+# Data versioning. Needed to publish or fetch dataset versions, not to run the tests.
+dvc[azure]==3.58.0
+# dvc 3.58 imports a name that pathspec 1.0 removed.
+pathspec==0.12.1
