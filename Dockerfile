@@ -21,6 +21,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/venv/bin:$PATH" \
     PORT=8000
 
+# Identifies the build. The workflows pass the Git tree hash, so the same code always
+# gives the same revision whichever branch built it.
+ARG APP_REVISION=dev
+ENV APP_REVISION=${APP_REVISION}
+LABEL org.opencontainers.image.source="https://github.com/EmilioYared/velib-forecaster"       org.opencontainers.image.revision="${APP_REVISION}"
+
 RUN useradd --create-home --uid 10001 appuser
 WORKDIR /srv
 

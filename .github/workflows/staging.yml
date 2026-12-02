@@ -1,0 +1,102 @@
+name: Staging
+
+# Validates the release candidate. The image is built once here, tested against the real
+# registry with the staging model, and only then pushed. Production reuses this exact image.
+on:
+  push:
+    branches: [staging]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/emilioyared/velib-forecaster
+  STAGING_MODEL: velib-forecaster-staging
+  SMOKE_STATION: "213688169"
+
+jobs:
+  validate:
+    name: Build, validate and publish the release candidate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Identify the build
+        id: build
+        run: |
+          echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Build the image
+        run: |
+          docker build --build-arg "APP_REVISION=${{ steps.build.outputs.tree }}" \
+            --tag "$IMAGE:${{ steps.build.outputs.sha }}" \
+            --tag "$IMAGE:tree-${{ steps.build.outputs.tree }}" .
+
+      - name: Resolve the staging champion
+        id: champion
+        uses: ./.github/actions/champion-version
+        with:
+          model-name: ${{ env.STAGING_MODEL }}
+          tracking-uri: ${{ vars.MLFLOW_TRACKING_URI }}
+          username: ${{ vars.DAGSHUB_USERNAME }}
+          password: ${{ secrets.DAGSHUB_TOKEN }}
+
+      - name: Start the candidate against the registry
+        env:
+          MLFLOW_TRACKING_PASSWORD: ${{ secrets.DAGSHUB_TOKEN }}
+        run: |
+          docker run --detach --name candidate --publish 8000:8000 \
+            --env MODEL_SOURCE=registry \
+            --env "MODEL_NAME=$STAGING_MODEL" \
+            --env "MLFLOW_TRACKING_URI=${{ vars.MLFLOW_TRACKING_URI }}" \
+            --env "MLFLOW_TRACKING_USERNAME=${{ vars.DAGSHUB_USERNAME }}" \
+            --env MLFLOW_TRACKING_PASSWORD \
+            --env ADMIN_TOKEN=staging-reload-token \
+            "$IMAGE:${{ steps.build.outputs.sha }}"
+
+      - name: Smoke test with a real prediction and the expected model version
+        run: |
+          python scripts/smoke_test.py http://localhost:8000 \
+            --station "$SMOKE_STATION" \
+            --expect-revision "${{ steps.build.outputs.tree }}" \
+            --expect-version "${{ steps.champion.outputs.version }}" \
+            --ready-timeout 300
+
+      - name: Model reload works and is protected
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8000/admin/reload)" = "401"
+          curl --silent --fail -X POST -H "X-Admin-Token: staging-reload-token" \
+            http://localhost:8000/admin/reload | tee reload.json
+          python3 -c "import json; r = json.load(open('reload.json')); assert r['status'] == 'reloaded' and r['model_version'] == '${{ steps.champion.outputs.version }}', r"
+
+      - name: Container logs
+        if: always()
+        run: docker logs candidate || true
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish the verified image
+        run: |
+          docker push "$IMAGE:${{ steps.build.outputs.sha }}"
+          docker push "$IMAGE:tree-${{ steps.build.outputs.tree }}"
+          digest=$(docker image inspect "$IMAGE:${{ steps.build.outputs.sha }}" --format '{{index .RepoDigests 0}}')
+          {
+            echo "## Release candidate validated"
+            echo "| | |"
+            echo "|---|---|"
+            echo "| Commit | \`${{ steps.build.outputs.sha }}\` |"
+            echo "| Build revision (tree) | \`${{ steps.build.outputs.tree }}\` |"
+            echo "| Image | \`$digest\` |"
+            echo "| Model served in the test | \`$STAGING_MODEL\` version ${{ steps.champion.outputs.version }} |"
+          } >> "$GITHUB_STEP_SUMMARY"

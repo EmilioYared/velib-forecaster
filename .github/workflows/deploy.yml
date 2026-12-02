@@ -1,0 +1,118 @@
+name: Deploy
+
+# Every merge to main goes to production with no manual step. The image validated in staging
+# is reused unchanged. If the live smoke test fails, the previous image is deployed again.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/emilioyared/velib-forecaster
+  MODEL_NAME: ${{ vars.MODEL_NAME }}
+  APP_URL: ${{ vars.APP_URL }}
+  SMOKE_STATION: "213688169"
+
+jobs:
+  deploy:
+    name: Deploy to production and verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Identify the build
+        id: build
+        run: |
+          echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Select the image validated in staging, or build it
+        id: image
+        run: |
+          verified="$IMAGE:tree-${{ steps.build.outputs.tree }}"
+          release="$IMAGE:${{ steps.build.outputs.sha }}"
+          if docker manifest inspect "$verified" > /dev/null 2>&1; then
+            docker buildx imagetools create --tag "$release" "$verified"
+            echo "source=reused the image validated in staging" >> "$GITHUB_OUTPUT"
+          else
+            docker build --build-arg "APP_REVISION=${{ steps.build.outputs.tree }}" --tag "$release" --tag "$verified" .
+            docker push "$release"
+            docker push "$verified"
+            echo "source=built here, no staging image for this tree" >> "$GITHUB_OUTPUT"
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+      - name: Remember what is serving now
+        id: previous
+        run: |
+          revision=$(curl --silent --max-time 90 "$APP_URL/health" | python3 -c "import json, sys; print(json.load(sys.stdin).get('revision', ''))" || true)
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "serving before this deploy: ${revision:-unknown}"
+
+      - name: Resolve the champion the site must serve
+        id: champion
+        uses: ./.github/actions/champion-version
+        with:
+          model-name: ${{ env.MODEL_NAME }}
+          tracking-uri: ${{ vars.MLFLOW_TRACKING_URI }}
+          username: ${{ vars.DAGSHUB_USERNAME }}
+          password: ${{ secrets.DAGSHUB_TOKEN }}
+
+      - name: Deploy the image to Render
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+        run: python scripts/render_deploy.py "${{ steps.image.outputs.release }}"
+
+      - name: Wait for readiness and smoke test the live URL
+        id: smoke
+        run: |
+          python scripts/smoke_test.py "$APP_URL" \
+            --station "$SMOKE_STATION" \
+            --expect-revision "${{ steps.build.outputs.tree }}" \
+            --expect-version "${{ steps.champion.outputs.version }}" \
+            --ready-timeout 900
+
+      - name: Roll back to the previous image
+        if: failure() && steps.smoke.conclusion == 'failure' && steps.previous.outputs.revision != '' && steps.previous.outputs.revision != steps.build.outputs.tree
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
+        run: |
+          echo "::error::Live smoke test failed. Deploying the previous image again."
+          python scripts/render_deploy.py "$IMAGE:tree-${{ steps.previous.outputs.revision }}"
+          python scripts/smoke_test.py "$APP_URL" --station "$SMOKE_STATION" \
+            --expect-revision "${{ steps.previous.outputs.revision }}" --ready-timeout 900
+          echo "## Deploy failed and was rolled back to revision \`${{ steps.previous.outputs.revision }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Summary
+        if: success()
+        run: |
+          {
+            echo "## Deployed to production"
+            echo "| | |"
+            echo "|---|---|"
+            echo "| URL | $APP_URL |"
+            echo "| Commit | \`${{ steps.build.outputs.sha }}\` |"
+            echo "| Image | \`${{ steps.image.outputs.release }}\` (${{ steps.image.outputs.source }}) |"
+            echo "| Build revision | \`${{ steps.build.outputs.tree }}\` |"
+            echo "| Model | \`$MODEL_NAME\` version ${{ steps.champion.outputs.version }} |"
+            echo "| Previous revision | \`${{ steps.previous.outputs.revision || 'none' }}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
