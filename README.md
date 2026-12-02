@@ -38,7 +38,7 @@ To be filled in as workflows are added.
 | Collect (`collect.yml`) | `workflow_dispatch`, started every 15 minutes by an Azure timer (`infra/collect-trigger.json`). The cron line is a backup | Fetch the live Vélib' feeds, validate them, store one snapshot in Azure Blob Storage, report the day's coverage |
 | Staging | Push to `staging` | Start and test the release candidate container |
 | Deploy | Push to `main` | Deploy commit-tagged image, wait for readiness, live smoke test |
-| CT | `workflow_dispatch` with dataset version | Validate data, evaluate champion, retrain, promote or retain |
+| Continuous training (`ct.yml`) | `workflow_dispatch` with a dataset version and a model name | Pull the dataset from Azure, validate the contract, score the champion on the hold-out, apply the retraining rule, train a candidate, compare on the same rows, promote or retain. Publishes `decision.json` |
 | Rollback | `workflow_dispatch` with model version | Move `champion` to a previous version and verify |
 
 ## The app
