@@ -1,0 +1,6 @@
+[core]
+    analytics = false
+    remote = azure
+['remote "azure"']
+    url = azure://dvc/dvcstore
+    account_name = velibdvc15199
