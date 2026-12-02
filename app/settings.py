@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_GBFS_BASE_URL = "https://velib-metropole-opendata.smovengo.cloud/opendata/Velib_Metropole"
@@ -23,6 +23,11 @@ class Settings(BaseSettings):
 
     gbfs_base_url: str = DEFAULT_GBFS_BASE_URL
     live_cache_seconds: float = Field(default=60, ge=0)
+
+    # Shared secret for POST /admin/reload. The endpoint is disabled when it is not set.
+    admin_token: SecretStr | None = None
+    # Identifies the build that is running. Set in the image, shown by /health.
+    app_revision: str = "dev"
 
     log_level: str = "INFO"
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 import threading
 from collections.abc import AsyncIterator
@@ -9,7 +10,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -148,7 +149,7 @@ def create_app(
     @app.get("/health")
     def health() -> dict[str, str]:
         """The process is alive. Says nothing about the model."""
-        return {"status": "ok"}
+        return {"status": "ok", "revision": settings.app_revision}
 
     @app.get("/ready")
     def ready() -> JSONResponse:
@@ -161,6 +162,30 @@ def create_app(
     @app.get("/model-info")
     def model_info() -> dict[str, Any]:
         return ready_model().info()
+
+    @app.post("/admin/reload")
+    def reload(x_admin_token: str | None = Header(default=None)) -> JSONResponse:
+        """Load the current champion next to the serving model and switch only if it predicts.
+
+        Called by the training and rollback workflows after the alias moves. When the new model
+        cannot be loaded the previous one keeps serving and the answer is 502 with the reason.
+        """
+        expected = settings.admin_token
+        if expected is None:
+            raise HTTPException(status_code=403, detail="reload is disabled: no admin token set")
+        given = (x_admin_token or "").encode()
+        if not hmac.compare_digest(given, expected.get_secret_value().encode()):
+            raise HTTPException(status_code=401, detail="invalid admin token")
+
+        previous = state.model.version if state.model else None
+        loaded = state.load()
+        serving = state.model.version if state.model else None
+        body = {"previous_version": previous, "model_version": serving}
+        if not loaded:
+            return JSONResponse(
+                {"status": "reload_failed", "reason": state.last_error, **body}, 502
+            )
+        return JSONResponse({"status": "reloaded", **body})
 
     @app.post("/predict", response_model=PredictResponse)
     def predict(request: PredictRequest) -> PredictResponse:
