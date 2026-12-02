@@ -1,0 +1,82 @@
+name: Continuous training
+
+on:
+  workflow_dispatch:
+    inputs:
+      dataset_version:
+        description: Dataset version to train on (a data/<version>.dvc pointer must exist)
+        required: true
+        type: choice
+        options: [v1, v2]
+      model_name:
+        description: Registered model. Use velib-forecaster-staging for rehearsals
+        required: true
+        type: choice
+        default: velib-forecaster
+        options: [velib-forecaster, velib-forecaster-staging]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ct-${{ inputs.model_name }}
+  cancel-in-progress: false
+
+env:
+  MLFLOW_TRACKING_URI: ${{ vars.MLFLOW_TRACKING_URI }}
+  MLFLOW_TRACKING_USERNAME: ${{ vars.DAGSHUB_USERNAME }}
+  MLFLOW_TRACKING_PASSWORD: ${{ secrets.DAGSHUB_TOKEN }}
+
+jobs:
+  train:
+    name: Validate, train, decide
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      outcome: ${{ steps.pipeline.outputs.outcome }}
+      champion: ${{ steps.pipeline.outputs.champion }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            ml/requirements.txt
+            ml/requirements-data.txt
+            app/requirements.txt
+      - run: pip install -r ml/requirements.txt -r ml/requirements-data.txt
+
+      - name: Fetch the dataset version from Azure
+        env:
+          AZURE_STORAGE_SAS_TOKEN: ${{ secrets.AZURE_STORAGE_SAS_TOKEN }}
+        run: |
+          dvc remote modify --local azure sas_token "$AZURE_STORAGE_SAS_TOKEN"
+          dvc pull "data/${{ inputs.dataset_version }}.dvc"
+
+      - name: Validate the data contract
+        run: python -m ml.contract "data/${{ inputs.dataset_version }}"
+
+      - name: Evaluate the champion, train, compare, promote or retain
+        id: pipeline
+        run: |
+          python -m ml.pipeline "data/${{ inputs.dataset_version }}" --model-name "${{ inputs.model_name }}"
+          cat decision.json
+          echo "outcome=$(python -c "import json; print(json.load(open('decision.json'))['outcome'])")" >> "$GITHUB_OUTPUT"
+          echo "champion=$(python -c "import json; print(json.load(open('decision.json'))['champion_after'])")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the decision
+        if: always()
+        run: |
+          if [ -f decision.json ]; then
+            python -c "import json; from ml.pipeline import summary; print(summary(json.load(open('decision.json'))))" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "## Continuous training stopped before a decision. Nothing was changed." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: decision-${{ inputs.model_name }}-${{ inputs.dataset_version }}-${{ github.run_number }}
+          path: decision.json
+          if-no-files-found: ignore

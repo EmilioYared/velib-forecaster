@@ -1,0 +1,19 @@
+# Dataset versions. Days are Paris local days, both ends included.
+# The hold-out days of a version are never used for fitting or tuning.
+source:
+  name: tibzsecondaire/velib-data
+  url: https://raw.githubusercontent.com/tibzsecondaire/velib-data/main/daily
+  license: ODbL-1.0
+
+horizon_minutes: 60
+slot_minutes: 15
+
+versions:
+  v1:
+    description: School term. First usable dataset, for the baseline model.
+    train: ["2026-10-06", "2026-10-14"]
+    eval: ["2026-10-15", "2026-10-16"]
+  v2:
+    description: Adds 17 to 23 October, the first week of the Toussaint school holidays.
+    train: ["2026-10-06", "2026-10-21"]
+    eval: ["2026-10-22", "2026-10-23"]

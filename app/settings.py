@@ -1,0 +1,40 @@
+"""All configuration comes from the environment. A missing required value stops start-up."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+DEFAULT_GBFS_BASE_URL = "https://velib-metropole-opendata.smovengo.cloud/opendata/Velib_Metropole"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", protected_namespaces=())
+
+    model_source: Literal["registry", "local"] = "registry"
+    model_name: str = "velib-forecaster"
+    model_alias: str = "champion"
+    mlflow_tracking_uri: str | None = None
+    model_path: Path | None = None
+    model_retry_seconds: float = Field(default=30, gt=0)
+
+    gbfs_base_url: str = DEFAULT_GBFS_BASE_URL
+    live_cache_seconds: float = Field(default=60, ge=0)
+
+    # Shared secret for POST /admin/reload. The endpoint is disabled when it is not set.
+    admin_token: SecretStr | None = None
+    # Identifies the build that is running. Set in the image, shown by /health.
+    app_revision: str = "dev"
+
+    log_level: str = "INFO"
+
+    @model_validator(mode="after")
+    def _require_the_source_settings(self) -> Settings:
+        if self.model_source == "registry" and not self.mlflow_tracking_uri:
+            raise ValueError("MLFLOW_TRACKING_URI is required when MODEL_SOURCE=registry")
+        if self.model_source == "local" and self.model_path is None:
+            raise ValueError("MODEL_PATH is required when MODEL_SOURCE=local")
+        return self
