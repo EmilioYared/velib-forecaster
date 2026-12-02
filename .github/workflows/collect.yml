@@ -2,7 +2,8 @@ name: Collect
 
 on:
   schedule:
-    # Every 15 minutes, away from the top of the hour where scheduled runs are delayed the most.
+    # Backup only. GitHub drops most scheduled runs here, so an Azure timer starts this
+    # workflow through workflow_dispatch every 15 minutes (infra/collect-trigger.json).
     - cron: "3,18,33,48 * * * *"
   workflow_dispatch:
 
