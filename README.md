@@ -127,7 +127,8 @@ python -m collector.coverage --date 2026-12-01   # coverage of one UTC day
 ## Layout
 
 - `app/`: web app and inference service
-- `ml/`: training, evaluation, promotion rules, data and experiment READMEs
+- `ml/`: model, dataset builds, data contract, training, promotion rules. Data is documented in [ml/README_data.md](ml/README_data.md)
+- `data/`: DVC pointers to the dataset versions stored in Azure
 - `collector/`: scheduled Vélib' snapshot collector
 - `infra/`: Azure resources as code (collector timer)
 - `scripts/`: test model builder and smoke test
