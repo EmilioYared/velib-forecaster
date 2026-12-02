@@ -43,11 +43,18 @@ Adding the bike count 15, 30 and 60 minutes ago changed the 60-minute MAE from 1
 
 | Run | Dataset | Configuration | MAE | Naive | Gain | MLflow run | Commit |
 |---|---|---|---|---|---|---|---|
-| `baseline-v1` | v1 | Gradient boosting, squared error, plain station profile | 1.865 | 2.032 | 8.2% | [`edf5d594`](https://dagshub.com/EmilioYared/velib-forecaster.mlflow/#/experiments/0/runs/edf5d594c7cb499f8d376d39e3b6da54) | `edf0b48` |
+| `baseline-v1` (manual, phase 3) | v1 | Gradient boosting, squared error, plain station profile | 1.865 | 2.032 | 8.2% | [`edf5d594`](https://dagshub.com/EmilioYared/velib-forecaster.mlflow/#/experiments/0/runs/edf5d594c7cb499f8d376d39e3b6da54) | `edf0b48` |
 
 Each run logs the Git commit, dataset version, DVC hash, hyperparameters, metrics, the model, and evaluation artifacts: residual histogram, error by hour of day against the naive forecast, per-station errors, and `metrics.json`.
 
-The tuned candidate and the continuous training runs are added here as they happen.
+## Continuous training runs
+
+| # | Date | Model name | Dataset | Outcome | Reason | Champion before → after | GitHub run | MLflow run |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 2026-12-02 | `velib-forecaster-staging` | v1 | promoted | First release (rehearsal): MAE 1.865 meets the floor 1.930 | none → 1 | [46873809786](https://github.com/EmilioYared/velib-forecaster/actions/runs/46873809786) | `07ae60be` |
+| 2 | 2026-12-02 | `velib-forecaster` | v1 | promoted | **Initial release**: MAE 1.865 meets the floor 1.930 | none → 1 | [46874507080](https://github.com/EmilioYared/velib-forecaster/actions/runs/46874507080) | [`7230f818`](https://dagshub.com/EmilioYared/velib-forecaster.mlflow/#/experiments/0/runs/7230f818efdb43babef8b56d4c36348c) |
+
+Later runs (tuned candidate, v2, retained champion, rollback) are added here as they happen.
 
 ## What was tried and what it showed
 
@@ -77,4 +84,14 @@ What this says:
 
 ## Production model
 
-Filled in after the continuous training workflow has made the first release (phase 5): the version that holds `champion`, its run, its metrics, and the decision that promoted it.
+| | |
+|---|---|
+| Registered model | `velib-forecaster` |
+| Version holding `champion` | **1** |
+| Trained on | Dataset v1 (DVC `ea32670e499ee7b9899c21c4a3b6e9ca.dir`), baseline configuration |
+| Hold-out MAE | 1.865 bikes, against 2.032 for the naive forecast (8.2% better) |
+| Decision | Promoted as the first release: the quality floor (1.930) is met and there was no champion to beat |
+| Evidence | Continuous training run 2 above, with `decision.json` attached to the GitHub run and to the MLflow run |
+| Serving | https://velib-forecaster.onrender.com/model-info reports the version loaded |
+
+This section is updated whenever `champion` moves.

@@ -1,6 +1,18 @@
 # Deployment
 
-Production URL: see the `production` environment on the repository page, or the `APP_URL` repository variable.
+Production URL: **https://velib-forecaster.onrender.com** (Render, free plan, Frankfurt). It is also the `APP_URL` repository variable and the `production` environment on the repository page.
+
+Sample input:
+
+```bash
+curl -X POST https://velib-forecaster.onrender.com/predict -H "Content-Type: application/json" \
+     -d '{"station_id": 213688169}'                               # live state of the station
+curl -X POST https://velib-forecaster.onrender.com/predict -H "Content-Type: application/json" \
+     -d '{"station_id": 213688169, "bikes": 5, "docks": 15}'    # what-if
+curl https://velib-forecaster.onrender.com/model-info             # loaded model version
+```
+
+The free plan stops the container after about 15 minutes without traffic. The next request starts it again, which takes up to a minute while the model is fetched from the registry.
 
 ## Which branch triggers what
 
@@ -9,7 +21,8 @@ Production URL: see the `production` environment on the repository page, or the 
 | Pull request into `dev`, `staging` or `main` | `ci.yml` | Lint, type checks, tests with coverage, image build, container smoke test with a test model | Four required checks. A failing PR cannot merge |
 | Push to `staging` (a merged promotion PR) | `staging.yml` | Build the image once, start it against the real registry with the **staging** model, smoke test, test the reload endpoint, push the image | A validated image in GHCR tagged with the commit SHA and the tree hash |
 | Push to `main` (a merged promotion PR) | `deploy.yml` | Select the validated image, deploy it to Render, wait for readiness, smoke test the live URL, roll back on failure | Production updated with no manual step |
-| Manual, `ct.yml` | Continuous training | Fetch a dataset version, validate, evaluate the champion, train, compare, promote or retain | A decision, and a new champion when the gates pass |
+| Manual, `ct.yml` | Continuous training | Fetch a dataset version, validate, evaluate the champion, train, compare, promote or retain, then reload the live app and verify | A decision, and a new champion serving live when the gates pass |
+| Manual, `rollback.yml` | Rollback | Move `champion` to an approved version, reload the live app, verify | The previous model serving live |
 | Every 15 minutes, `collect.yml` | Collector | Store one validated snapshot of the live feed | Data for live accuracy |
 
 ## How an image is identified
@@ -42,9 +55,18 @@ Any earlier image can be deployed the same way, which is also the manual rollbac
 
 The image does not contain a model. The app resolves `champion` at start-up and again on `POST /admin/reload`.
 
-- **After a promotion or a rollback**, the workflow calls `/admin/reload` with the admin token, then makes a live prediction and checks the version it reports.
+- **After a promotion or a rollback**, the workflow calls `/admin/reload` with the admin token (`scripts/refresh_model.py`), then makes a live prediction and checks the version it reports (`scripts/smoke_test.py`).
+- **If that verification fails after a promotion**, the training workflow moves `champion` back to the previous version, reloads again, and fails the run. A promotion that cannot be served does not stay in place.
 - **If the new model cannot be loaded or cannot predict**, the reload answers 502 with the reason and the app keeps serving the previous model. `/ready` stays 200 with the previous version, so users are not affected. The workflow sees the version did not change and fails.
 - **If the app does not become ready at all after a model change** (for example after a restart with a broken champion), `/ready` answers 503 with the reason while `/health` stays 200, so the platform keeps the process alive and it retries every 30 seconds. The fix is to move the alias back to the previous approved version with the rollback workflow; the next retry or a reload then loads it. No redeploy is needed.
+
+Rollback by hand, when GitHub Actions is not available:
+
+```bash
+export MLFLOW_TRACKING_URI=... MLFLOW_TRACKING_USERNAME=... MLFLOW_TRACKING_PASSWORD=...
+python -m ml.rollback <version> --model-name velib-forecaster --reason "why"
+ADMIN_TOKEN=... python scripts/refresh_model.py https://velib-forecaster.onrender.com --expect-version <version>
+```
 
 ## The twelve factors
 
