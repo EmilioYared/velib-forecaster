@@ -32,7 +32,7 @@ WORKDIR /srv
 
 COPY --from=builder /opt/venv /opt/venv
 COPY app/ app/
-COPY ml/__init__.py ml/model.py ml/
+COPY ml/__init__.py ml/model.py ml/drift.py ml/
 
 USER appuser
 EXPOSE 8000
@@ -41,4 +41,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
     CMD python -c "import os, urllib.request; urllib.request.urlopen('http://127.0.0.1:' + os.environ['PORT'] + '/health', timeout=3)"
 
 # The platform supplies PORT. exec makes uvicorn PID 1 so it receives SIGTERM directly.
-CMD ["sh", "-c", "exec uvicorn app.main:create_app --factory --host 0.0.0.0 --port \"$PORT\""]
+CMD ["sh", "-c", "exec uvicorn app.main:create_app --factory --host 0.0.0.0 --port \"$PORT\" --no-access-log"]

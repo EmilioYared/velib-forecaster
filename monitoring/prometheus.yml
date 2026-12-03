@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  # The API started by docker compose on this machine.
+  - job_name: api
+    static_configs:
+      - targets: ["app:8000"]
+
+  # The live service. Scraped less often: it is on a free plan, and every scrape keeps it awake.
+  - job_name: production
+    scheme: https
+    scrape_interval: 30s
+    scrape_timeout: 20s
+    static_configs:
+      - targets: ["velib-forecaster.onrender.com"]
