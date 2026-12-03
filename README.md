@@ -36,11 +36,12 @@ To be filled in as workflows are added.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| CI (`ci.yml`) | PR to `dev`, `staging`, `main` | Four required jobs: **Lint** (`ruff`), **Types** (`mypy`), **Tests** (`pytest`, coverage at least 85%), **Docker build and smoke test** (build the image, start it with a test model, wait for `/ready`, make a real prediction and check the model version) |
+| CI (`ci.yml`) | PR to `dev`, `staging`, `main` | Four required jobs: **Lint** (`ruff`), **Types** (`mypy`), **Tests** (`pytest`, coverage at least 85%), **Docker build and smoke test** (build the image, scan it for critical vulnerabilities that have a fix (Trivy), start it with a test model, wait for `/ready`, make a real prediction and check the model version) |
 | Collect (`collect.yml`) | `workflow_dispatch`, started every 15 minutes by an Azure timer (`infra/collect-trigger.json`). The cron line is a backup | Fetch the live Vélib' feeds, validate them, store one snapshot in Azure Blob Storage, report the day's coverage |
-| Staging (`staging.yml`) | Push to `staging` | Build the image once, start it against the real registry with the staging model, smoke test it, check the reload endpoint, then publish it to GHCR tagged with the commit SHA |
-| Deploy (`deploy.yml`) | Push to `main` | Reuse the image validated in staging, deploy it to Render, wait for readiness, smoke test the live URL with a real prediction and the expected model version, roll back to the previous image if that fails |
+| Staging (`staging.yml`) | Push to `staging` | Build the image once, start it against the real registry with the staging model, smoke test it, check the reload endpoint, run the browser tests of the web page (Playwright) and a load test with a latency gate (Locust, 95th percentile under 800 ms with no failed request), then publish it to GHCR tagged with the commit SHA |
+| Deploy (`deploy.yml`) | Push to `main` | Reuse the image validated in staging, deploy it to Render, wait for readiness, smoke test the live URL with a real prediction and the expected model version, roll back to the previous image if that fails. A manual run with `rollback_drill` forces that failure to exercise the rollback |
 | Continuous training (`ct.yml`) | `workflow_dispatch` with a dataset version and a model name | Pull the dataset from Azure, validate the contract, score the champion on the hold-out, apply the retraining rule, train a candidate, compare on the same rows, promote or retain. Publishes `decision.json`. After a promotion on the production model it asks the live app to reload and verifies the new version with a live prediction; if that fails it restores the previous champion |
+| DORA metrics (`dora.yml`) | After every deploy, weekly, and `workflow_dispatch` | Compute deployment frequency, lead time for changes, change failure rate and time to restore from the deploy history, and publish them in the run summary |
 | Rollback (`rollback.yml`) | `workflow_dispatch` with a model version, a model name and a reason | Move `champion` back to a previously approved version, ask the live app to reload, verify the version with a live prediction. Refused, with nothing changed, for a version that does not exist or was never approved |
 
 ## The app
@@ -181,6 +182,7 @@ Deployment details, the twelve factors and how to reproduce a deployment are in 
 - `collector/`: scheduled Vélib' snapshot collector
 - `infra/`: Azure resources as code (collector timer)
 - `monitoring/`: Prometheus configuration, Grafana dashboard, alert rules
-- `scripts/`: test model builder and smoke test
+- `e2e/`: browser tests of the web page and the load test, run against the staging container
+- `scripts/`: test model builder, smoke test, traffic replay, deploy and refresh helpers, DORA metrics
 - `tests/`: automated tests
 - `.github/workflows/`: GitHub Actions
