@@ -45,11 +45,13 @@ To be filled in as workflows are added.
 
 ## The app
 
-A FastAPI service that predicts the number of bikes at a station 60 minutes ahead.
+A web page and an API that predict the number of bikes at a station 60 minutes ahead. The page at `/` lets you search a station or click it on a map, forecast from its live state or from a what-if, and see which model version answered and how the model is doing against the real counts.
 
 | Endpoint | Purpose |
 |---|---|
 | `POST /predict` | Prediction for one station. Send only `station_id` to use the station's live state, or add `bikes` and `docks` for a what-if. A what-if may also set `ts` (ISO time with offset) to ask about another moment |
+| `GET /` | The web page |
+| `GET /stations` | Stations the serving model knows, with name, position and size |
 | `GET /model-info` | Name, version, alias, run id and dataset version of the loaded model |
 | `GET /ready` | 200 only when the approved model is loaded and has made a test prediction, otherwise 503 with the reason |
 | `GET /health` | 200 while the process is alive, with the build revision that is running |
