@@ -53,8 +53,10 @@ Each run logs the Git commit, dataset version, DVC hash, hyperparameters, metric
 |---|---|---|---|---|---|---|---|---|
 | 1 | 2026-12-02 | `velib-forecaster-staging` | v1 | promoted | First release (rehearsal): MAE 1.865 meets the floor 1.930 | none → 1 | [46873809786](https://github.com/EmilioYared/velib-forecaster/actions/runs/46873809786) | `07ae60be` |
 | 2 | 2026-12-02 | `velib-forecaster` | v1 | promoted | **Initial release**: MAE 1.865 meets the floor 1.930 | none → 1 | [46874507080](https://github.com/EmilioYared/velib-forecaster/actions/runs/46874507080) | [`7230f818`](https://dagshub.com/EmilioYared/velib-forecaster.mlflow/#/experiments/0/runs/7230f818efdb43babef8b56d4c36348c) |
+| 3 | 2026-12-03 | `velib-forecaster-staging` | v2 | rejected | Baseline settings retrained on v2 (rehearsal): MAE 1.933 is above the floor 1.915 | 1 → 1 | [47058222966](https://github.com/EmilioYared/velib-forecaster/actions/runs/47058222966) | `5663dbae` |
+| 4 | 2026-12-03 | `velib-forecaster` | v2 | rejected | **Candidate fails its gate, champion retained**: MAE 1.933 is above the floor 1.915. Champion on the same rows: 1.998 | 1 → 1 | [47058838325](https://github.com/EmilioYared/velib-forecaster/actions/runs/47058838325) | `9843e949` |
 
-Later runs (tuned candidate, v2, retained champion, rollback) are added here as they happen.
+Runs 3 and 4 used the baseline configuration. Retraining it on v2 improves on the champion (1.933 against 1.998) but not enough to pass the quality floor, so nothing was registered. The tuned configuration is the response to that.
 
 ## What was tried and what it showed
 
