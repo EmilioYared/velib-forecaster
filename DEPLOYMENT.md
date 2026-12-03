@@ -44,6 +44,8 @@ The free plan stops the container after about 15 minutes without traffic. The ne
 
 The automatic rollback only runs when a deploy fails, which should be rare. To prove it works, run the Deploy workflow by hand on `main` with `rollback_drill` ticked. It redeploys the current image, makes the live check expect a model version that does not exist, and lets the rollback step deploy the previous revision's image again and verify it. Production serves the same build throughout. The run ends red on purpose, and counts as a failed deploy in the DORA metrics.
 
+Drill of 3 December 2026, [run 47181800532](https://github.com/EmilioYared/velib-forecaster/actions/runs/47181800532): the image was deployed and went live, the live check failed as forced (`serving the expected version drill-forced-failure (got 2)`), the rollback step deployed `tree-d3e8d4f6…` again and verified it, and the site kept answering with model version 2.
+
 ## Reproducing a deployment by hand
 
 ```bash
