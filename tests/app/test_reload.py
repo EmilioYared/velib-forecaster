@@ -114,6 +114,28 @@ def test_reload_is_disabled_without_a_configured_token(client):
     assert "disabled" in response.json()["detail"]
 
 
+@pytest.mark.parametrize("configured", ["", "   ", "	"])
+@pytest.mark.parametrize("sent", [None, "", "   "])
+def test_an_empty_configured_token_never_opens_the_endpoint(test_model_dir, live, configured, sent):
+    """Regression: an empty ADMIN_TOKEN used to match a request that sent no token."""
+    settings = Settings(
+        _env_file=None, model_source="local", model_path=test_model_dir, admin_token=configured
+    )
+    assert settings.admin_token is None
+    backend = LocalBackend(path=test_model_dir, name="velib-forecaster")
+    with TestClient(create_app(settings, backend=backend, live=live)) as client:
+        headers = {"X-Admin-Token": sent} if sent is not None else {}
+
+        assert client.post("/admin/reload", headers=headers).status_code == 403
+
+
+def test_empty_token_from_the_environment_disables_reload(test_model_dir, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "")
+    settings = Settings(_env_file=None, model_source="local", model_path=test_model_dir)
+
+    assert settings.admin_token is None
+
+
 def test_token_is_not_shown_by_the_settings(test_model_dir):
     settings = Settings(
         _env_file=None, model_source="local", model_path=test_model_dir, admin_token=TOKEN

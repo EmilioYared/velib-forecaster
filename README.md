@@ -1,5 +1,7 @@
 # Vélib' Forecaster
 
+**Live: https://velib-forecaster.onrender.com** ([docs](https://velib-forecaster.onrender.com/docs), [model info](https://velib-forecaster.onrender.com/model-info)). The free plan sleeps when idle, so the first request can take up to a minute.
+
 Predicts how many bikes a Paris Vélib' station will have in 60 minutes. The app shows the MLflow model version that served each prediction.
 
 ## Branch flow
@@ -38,8 +40,8 @@ To be filled in as workflows are added.
 | Collect (`collect.yml`) | `workflow_dispatch`, started every 15 minutes by an Azure timer (`infra/collect-trigger.json`). The cron line is a backup | Fetch the live Vélib' feeds, validate them, store one snapshot in Azure Blob Storage, report the day's coverage |
 | Staging (`staging.yml`) | Push to `staging` | Build the image once, start it against the real registry with the staging model, smoke test it, check the reload endpoint, then publish it to GHCR tagged with the commit SHA |
 | Deploy (`deploy.yml`) | Push to `main` | Reuse the image validated in staging, deploy it to Render, wait for readiness, smoke test the live URL with a real prediction and the expected model version, roll back to the previous image if that fails |
-| Continuous training (`ct.yml`) | `workflow_dispatch` with a dataset version and a model name | Pull the dataset from Azure, validate the contract, score the champion on the hold-out, apply the retraining rule, train a candidate, compare on the same rows, promote or retain. Publishes `decision.json` |
-| Rollback | `workflow_dispatch` with model version | Move `champion` to a previous version and verify |
+| Continuous training (`ct.yml`) | `workflow_dispatch` with a dataset version and a model name | Pull the dataset from Azure, validate the contract, score the champion on the hold-out, apply the retraining rule, train a candidate, compare on the same rows, promote or retain. Publishes `decision.json`. After a promotion on the production model it asks the live app to reload and verifies the new version with a live prediction; if that fails it restores the previous champion |
+| Rollback (`rollback.yml`) | `workflow_dispatch` with a model version, a model name and a reason | Move `champion` back to a previously approved version, ask the live app to reload, verify the version with a live prediction. Refused, with nothing changed, for a version that does not exist or was never approved |
 
 ## The app
 

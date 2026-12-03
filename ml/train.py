@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -40,10 +39,10 @@ from ml.model import (
     fit_profiles,
     leave_one_day_out_flow,
 )
+from ml.runinfo import EXPERIMENT, git_sha
 
 PARAMS_PATH = Path(__file__).with_name("params.yaml")
 SERVING_REQUIREMENTS = Path(__file__).parent.parent / "app" / "requirements.txt"
-EXPERIMENT = "velib-forecaster"
 
 
 @dataclass(frozen=True)
@@ -141,15 +140,6 @@ def write_artifacts(result: Evaluation, target: Path) -> None:
         target / "station_errors.csv"
     )
     (target / "metrics.json").write_text(json.dumps(result.metrics, indent=2), encoding="utf-8")
-
-
-def git_sha() -> str:
-    try:
-        return subprocess.run(
-            ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return "unknown"
 
 
 def dvc_hash(dataset_dir: Path) -> str:

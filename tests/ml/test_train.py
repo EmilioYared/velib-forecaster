@@ -54,6 +54,13 @@ def params():
     return loaded
 
 
+def test_committed_params_are_the_tuned_configuration():
+    params = load_params()
+
+    assert params["model"]["loss"] == "absolute_error"
+    assert params["profile"] == {"leave_one_day_out": True, "shrinkage": 20}
+
+
 def test_committed_params_have_every_setting():
     assert set(flat_params(load_params())) == {
         "model.loss",
@@ -209,8 +216,11 @@ def test_run_logs_everything_the_assignment_requires(small_limits, params, tmp_p
     assert run.data.tags["dataset_version"] == "t1"
     assert run.data.tags["dvc_md5"] == "abc123.dir"
     assert run.data.tags["decision"] == "promoted"
-    assert run.data.params["model.loss"] == "squared_error"
-    assert run.data.params["profile.leave_one_day_out"] == "False"
+    assert run.data.params["model.loss"] == params["model"]["loss"]
+    assert run.data.params["profile.leave_one_day_out"] == str(
+        params["profile"]["leave_one_day_out"]
+    )
+    assert run.data.params["profile.shrinkage"] == str(params["profile"]["shrinkage"])
     assert {"mae", "rmse", "naive_mae", "gain_over_naive"} <= set(run.data.metrics)
     client = mlflow.tracking.MlflowClient()
     names = {item.path for item in client.list_artifacts(run_id)}
