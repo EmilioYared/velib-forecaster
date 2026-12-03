@@ -3,16 +3,27 @@
 from __future__ import annotations
 
 import hmac
-import logging
+import math
 import threading
-from collections.abc import AsyncIterator
+import time
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
-from fastapi import FastAPI, Header, HTTPException
+import structlog
+from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.live import LiveFeed, LiveFeedError, StationState
 from app.model_loader import (
@@ -22,9 +33,10 @@ from app.model_loader import (
     ModelLoadError,
     RegistryBackend,
 )
+from app.observability import DriftMonitor, Metrics, clean_request_id, configure_logging, trend
 from app.settings import Settings
 
-logger = logging.getLogger("velib.app")
+log = structlog.get_logger("velib.app")
 
 HORIZON_MINUTES = 60
 MAX_STATION_SIZE = 150
@@ -49,8 +61,11 @@ class StationSource(Protocol):
 class ModelState:
     """Holds the loaded model. The app is ready only after a test prediction has worked."""
 
-    def __init__(self, backend: ModelBackend) -> None:
+    def __init__(
+        self, backend: ModelBackend, on_loaded: Callable[[LoadedModel], None] | None = None
+    ) -> None:
         self._backend = backend
+        self._on_loaded = on_loaded
         self._lock = threading.Lock()
         self._model: LoadedModel | None = None
         self.last_error: str | None = "model not loaded yet"
@@ -62,28 +77,53 @@ class ModelState:
     def load(self) -> bool:
         """Load the model and prove it can predict. Keeps the previous model on failure."""
         with self._lock:
+            previous = self._model.version if self._model else None
             try:
                 candidate = self._backend.load()
                 station = min(candidate.station_ids)
                 candidate.predict(station, bikes=5, docks=5, ts=datetime.now(UTC))
             except Exception as exc:
                 self.last_error = str(exc) if isinstance(exc, ModelLoadError) else repr(exc)
-                logger.error("model load failed: %s", self.last_error)
+                log.error("model_load_failed", reason=self.last_error, still_serving=previous)
                 return False
             self._model = candidate
             self.last_error = None
-            logger.info("model loaded: %s version %s", candidate.name, candidate.version)
+            if self._on_loaded:
+                self._on_loaded(candidate)
+            log.info(
+                "model_loaded",
+                model_name=candidate.name,
+                model_version=candidate.version,
+                previous_version=previous,
+                dataset_version=candidate.dataset_version,
+                source=candidate.source,
+                drift_reference=candidate.profile is not None,
+            )
             return True
 
 
 class PredictRequest(BaseModel):
-    """Give only `station_id` to use the station's live state, or add both counts for a what-if."""
+    """Give only `station_id` to use the station's live state, or add both counts for a what-if.
+
+    A what-if may also set `ts` to ask about another moment, for example a Monday at 8:00.
+    """
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
     station_id: int = Field(gt=0, description="Vélib' station identifier")
     bikes: int | None = Field(default=None, ge=0, le=MAX_STATION_SIZE)
     docks: int | None = Field(default=None, ge=0, le=MAX_STATION_SIZE)
+    ts: AwareDatetime | None = Field(
+        default=None, strict=False, description="Time of the what-if, with a UTC offset"
+    )
+
+    @field_validator("ts", mode="before")
+    @classmethod
+    def _ts_is_text(cls, value: object) -> object:
+        """A bare number would be read as seconds since 1970. Only ISO text is accepted."""
+        if value is not None and not isinstance(value, str):
+            raise ValueError("ts must be an ISO 8601 date-time string with a UTC offset")
+        return value
 
     @model_validator(mode="after")
     def _counts_come_together(self) -> PredictRequest:
@@ -91,6 +131,8 @@ class PredictRequest(BaseModel):
             raise ValueError("give both bikes and docks, or neither")
         if self.bikes is not None and self.docks is not None and self.bikes + self.docks == 0:
             raise ValueError("a station needs at least one bike or one free dock")
+        if self.ts is not None and self.bikes is None:
+            raise ValueError("ts is only for a what-if: give bikes and docks with it")
         return self
 
 
@@ -116,8 +158,15 @@ def create_app(
     live: StationSource | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
-    logging.basicConfig(level=settings.log_level.upper())
-    state = ModelState(backend or backend_from_settings(settings))
+    configure_logging(settings.log_level)
+    metrics = Metrics()
+    drift = DriftMonitor(metrics)
+
+    def model_changed(model: LoadedModel) -> None:
+        metrics.set_model(model.version)
+        drift.reset(model.profile)
+
+    state = ModelState(backend or backend_from_settings(settings), on_loaded=model_changed)
     feed = live or LiveFeed(settings.gbfs_base_url, settings.live_cache_seconds)
     stop = threading.Event()
 
@@ -128,6 +177,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        log.info("startup", revision=settings.app_revision, model_source=settings.model_source)
         if not state.load():
             threading.Thread(target=keep_trying, name="model-retry", daemon=True).start()
         yield
@@ -135,6 +185,39 @@ def create_app(
 
     app = FastAPI(title="Vélib' Forecaster", version="0.1.0", lifespan=lifespan)
     app.state.model_state = state
+    app.state.metrics = metrics
+    app.state.drift = drift
+
+    @app.middleware("http")
+    async def observe(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        """One request id per request, in every log line and in the response."""
+        request_id = clean_request_id(request.headers.get("x-request-id")) or uuid.uuid4().hex[:12]
+        structlog.contextvars.clear_contextvars()
+        structlog.contextvars.bind_contextvars(request_id=request_id)
+        started = time.perf_counter()
+        try:
+            response = await call_next(request)
+        except Exception:
+            log.error("unhandled_error", exc_info=True)
+            response = JSONResponse({"detail": "internal error", "request_id": request_id}, 500)
+        seconds = time.perf_counter() - started
+        route = request.scope.get("route")
+        path = getattr(route, "path", "unmatched")
+        status = response.status_code
+        metrics.requests.labels(method=request.method, path=path, status=str(status)).inc()
+        metrics.duration.labels(path=path).observe(seconds)
+        emit = log.error if status >= 500 else log.warning if status >= 400 else log.info
+        emit(
+            "request",
+            method=request.method,
+            path=path,
+            status=status,
+            duration_ms=round(seconds * 1000, 2),
+        )
+        response.headers["X-Request-ID"] = request_id
+        return response
 
     def ready_model() -> LoadedModel:
         model = state.model
@@ -163,6 +246,10 @@ def create_app(
     def model_info() -> dict[str, Any]:
         return ready_model().info()
 
+    @app.get("/metrics", include_in_schema=False)
+    def metrics_endpoint() -> Response:
+        return Response(generate_latest(metrics.registry), media_type=CONTENT_TYPE_LATEST)
+
     @app.post("/admin/reload")
     def reload(x_admin_token: str | None = Header(default=None)) -> JSONResponse:
         """Load the current champion next to the serving model and switch only if it predicts.
@@ -189,8 +276,12 @@ def create_app(
         return JSONResponse({"status": "reloaded", **body})
 
     @app.post("/predict", response_model=PredictResponse)
-    def predict(request: PredictRequest) -> PredictResponse:
+    def predict(
+        request: PredictRequest, x_simulate_failure: str | None = Header(default=None)
+    ) -> PredictResponse:
         model = ready_model()
+        if settings.fault_injection and x_simulate_failure:
+            raise RuntimeError("simulated failure requested by X-Simulate-Failure")
         if request.station_id not in model.station_ids:
             raise HTTPException(status_code=404, detail=f"unknown station {request.station_id}")
 
@@ -208,15 +299,34 @@ def create_app(
                 )
             bikes, docks, source = current.bikes, current.docks, "live"
 
-        now = datetime.now(UTC)
-        predicted = model.predict(request.station_id, bikes, docks, now)
+        at = request.ts.astimezone(UTC) if request.ts else datetime.now(UTC)
+        started = time.perf_counter()
+        predicted, features = model.explain(request.station_id, bikes, docks, at)
+        latency_ms = round((time.perf_counter() - started) * 1000, 2)
+
+        direction = trend(predicted - bikes)
+        metrics.predictions.labels(prediction=direction, model_version=model.version).inc()
+        drift.add(features)
+        # The input row itself is never logged, only what describes the prediction.
+        log.info(
+            "prediction_made",
+            model_version=model.version,
+            station_id=request.station_id,
+            prediction=direction,
+            predicted_bikes=round(predicted, 2),
+            predicted_change=round(predicted - bikes, 2),
+            input_source=source,
+            latency_ms=latency_ms,
+            n_features=len(features),
+            n_missing=sum(1 for value in features.values() if math.isnan(value)),
+        )
         return PredictResponse(
             station_id=request.station_id,
             current_bikes=bikes,
             capacity=bikes + docks,
             predicted_bikes=round(predicted, 1),
             horizon_minutes=HORIZON_MINUTES,
-            predicted_for=now + timedelta(minutes=HORIZON_MINUTES),
+            predicted_for=at + timedelta(minutes=HORIZON_MINUTES),
             input_source=source,
             model=ModelRef(name=model.name, version=model.version),
         )
