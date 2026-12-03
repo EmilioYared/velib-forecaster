@@ -136,7 +136,7 @@ class PredictRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     station_id: int = Field(gt=0, description="Vélib' station identifier")
-    bikes: int | None = Field(default=None, ge=0, le=MAX_STATION_SIZE)
+    bikes: int | None = Field(default=None)
     docks: int | None = Field(default=None, ge=0, le=MAX_STATION_SIZE)
     ts: AwareDatetime | None = Field(
         default=None, strict=False, description="Time of the what-if, with a UTC offset"
