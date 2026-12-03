@@ -1,6 +1,6 @@
 """End-to-end tests of the web page in a real browser, against a running service.
 
-    E2E_BASE_URL=http://localhost:8000 E2E_MODEL_VERSION=2 pytest e2e --browser chromium
+    E2E_BASE_URL=http://localhost:8000 E2E_MODEL_VERSION=2 pytest -c e2e/pytest.ini e2e --browser chromium
 
 They drive the page the way a visitor does: search a station, ask for a forecast, read the
 answer. The map is an enhancement and is not required for any of them.
