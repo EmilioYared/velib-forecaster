@@ -29,15 +29,21 @@ class Settings(BaseSettings):
     # Identifies the build that is running. Set in the image, shown by /health.
     app_revision: str = "dev"
 
+    # Live accuracy: read-only access to the collector's snapshots. Disabled when unset.
+    azure_storage_account: str | None = None
+    azure_storage_container: str | None = None
+    azure_storage_sas_token: SecretStr | None = None
+    accuracy_interval_seconds: float = Field(default=600, gt=0)
+
     log_level: str = "INFO"
     # Alert drills only: lets a request ask for a failure with the X-Simulate-Failure header.
     # Never enabled in production.
     fault_injection: bool = False
 
-    @field_validator("admin_token", mode="before")
+    @field_validator("admin_token", "azure_storage_sas_token", mode="before")
     @classmethod
     def _empty_token_means_disabled(cls, value: object) -> object:
-        """An empty or blank token must never count as a configured secret."""
+        """An empty or blank secret must never count as a configured one."""
         if value is None:
             return None
         text = value.get_secret_value() if isinstance(value, SecretStr) else str(value)

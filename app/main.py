@@ -25,6 +25,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.accuracy import AccuracyMonitor, AzureSnapshots, SnapshotStore
 from app.live import LiveFeed, LiveFeedError, StationState
 from app.model_loader import (
     LoadedModel,
@@ -156,6 +157,7 @@ def create_app(
     settings: Settings | None = None,
     backend: ModelBackend | None = None,
     live: StationSource | None = None,
+    snapshots: SnapshotStore | None = None,
 ) -> FastAPI:
     settings = settings or Settings()
     configure_logging(settings.log_level)
@@ -170,6 +172,22 @@ def create_app(
     feed = live or LiveFeed(settings.gbfs_base_url, settings.live_cache_seconds)
     stop = threading.Event()
 
+    if snapshots is None and (
+        settings.azure_storage_account
+        and settings.azure_storage_container
+        and settings.azure_storage_sas_token
+    ):
+        snapshots = AzureSnapshots(
+            settings.azure_storage_account,
+            settings.azure_storage_container,
+            settings.azure_storage_sas_token.get_secret_value(),
+        )
+    accuracy = (
+        AccuracyMonitor(snapshots, lambda: state.model, metrics, settings.accuracy_interval_seconds)
+        if snapshots is not None
+        else None
+    )
+
     def keep_trying() -> None:
         while not stop.wait(settings.model_retry_seconds):
             if state.load():
@@ -180,13 +198,18 @@ def create_app(
         log.info("startup", revision=settings.app_revision, model_source=settings.model_source)
         if not state.load():
             threading.Thread(target=keep_trying, name="model-retry", daemon=True).start()
+        if accuracy is not None:
+            accuracy.start()
         yield
         stop.set()
+        if accuracy is not None:
+            accuracy.stop()
 
     app = FastAPI(title="Vélib' Forecaster", version="0.1.0", lifespan=lifespan)
     app.state.model_state = state
     app.state.metrics = metrics
     app.state.drift = drift
+    app.state.accuracy = accuracy
 
     @app.middleware("http")
     async def observe(
@@ -245,6 +268,15 @@ def create_app(
     @app.get("/model-info")
     def model_info() -> dict[str, Any]:
         return ready_model().info()
+
+    @app.get("/accuracy")
+    def live_accuracy() -> dict[str, Any]:
+        """How the serving model did on the latest live data: its error, and the naive error."""
+        if accuracy is None:
+            return {"status": "disabled", "reason": "no snapshot store configured"}
+        if accuracy.latest is None:
+            return {"status": "unavailable", "reason": accuracy.last_error}
+        return {"status": "ok", **accuracy.latest.to_dict()}
 
     @app.get("/metrics", include_in_schema=False)
     def metrics_endpoint() -> Response:
