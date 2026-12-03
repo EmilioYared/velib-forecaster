@@ -36,20 +36,23 @@ To be filled in as workflows are added.
 
 | Workflow | Trigger | What it does |
 |---|---|---|
-| CI (`ci.yml`) | PR to `dev`, `staging`, `main` | Four required jobs: **Lint** (`ruff`), **Types** (`mypy`), **Tests** (`pytest`, coverage at least 85%), **Docker build and smoke test** (build the image, start it with a test model, wait for `/ready`, make a real prediction and check the model version) |
+| CI (`ci.yml`) | PR to `dev`, `staging`, `main` | Four required jobs: **Lint** (`ruff`), **Types** (`mypy`), **Tests** (`pytest`, coverage at least 85%), **Docker build and smoke test** (build the image, scan it for critical vulnerabilities that have a fix (Trivy), start it with a test model, wait for `/ready`, make a real prediction and check the model version) |
 | Collect (`collect.yml`) | `workflow_dispatch`, started every 15 minutes by an Azure timer (`infra/collect-trigger.json`). The cron line is a backup | Fetch the live Vélib' feeds, validate them, store one snapshot in Azure Blob Storage, report the day's coverage |
-| Staging (`staging.yml`) | Push to `staging` | Build the image once, start it against the real registry with the staging model, smoke test it, check the reload endpoint, then publish it to GHCR tagged with the commit SHA |
-| Deploy (`deploy.yml`) | Push to `main` | Reuse the image validated in staging, deploy it to Render, wait for readiness, smoke test the live URL with a real prediction and the expected model version, roll back to the previous image if that fails |
+| Staging (`staging.yml`) | Push to `staging` | Build the image once, start it against the real registry with the staging model, smoke test it, check the reload endpoint, run the browser tests of the web page (Playwright) and a load test with a latency gate (Locust, 95th percentile under 800 ms with no failed request), then publish it to GHCR tagged with the commit SHA |
+| Deploy (`deploy.yml`) | Push to `main` | Reuse the image validated in staging, deploy it to Render, wait for readiness, smoke test the live URL with a real prediction and the expected model version, roll back to the previous image if that fails. A manual run with `rollback_drill` forces that failure to exercise the rollback |
 | Continuous training (`ct.yml`) | `workflow_dispatch` with a dataset version and a model name | Pull the dataset from Azure, validate the contract, score the champion on the hold-out, apply the retraining rule, train a candidate, compare on the same rows, promote or retain. Publishes `decision.json`. After a promotion on the production model it asks the live app to reload and verifies the new version with a live prediction; if that fails it restores the previous champion |
+| DORA metrics (`dora.yml`) | After every deploy, weekly, and `workflow_dispatch` | Compute deployment frequency, lead time for changes, change failure rate and time to restore from the deploy history, and publish them in the run summary |
 | Rollback (`rollback.yml`) | `workflow_dispatch` with a model version, a model name and a reason | Move `champion` back to a previously approved version, ask the live app to reload, verify the version with a live prediction. Refused, with nothing changed, for a version that does not exist or was never approved |
 
 ## The app
 
-A FastAPI service that predicts the number of bikes at a station 60 minutes ahead.
+A web page and an API that predict the number of bikes at a station 60 minutes ahead. The page at `/` lets you search a station or click it on a map, forecast from its live state or from a what-if, and see which model version answered and how the model is doing against the real counts.
 
 | Endpoint | Purpose |
 |---|---|
 | `POST /predict` | Prediction for one station. Send only `station_id` to use the station's live state, or add `bikes` and `docks` for a what-if. A what-if may also set `ts` (ISO time with offset) to ask about another moment |
+| `GET /` | The web page |
+| `GET /stations` | Stations the serving model knows, with name, position and size |
 | `GET /model-info` | Name, version, alias, run id and dataset version of the loaded model |
 | `GET /ready` | 200 only when the approved model is loaded and has made a test prediction, otherwise 503 with the reason |
 | `GET /health` | 200 while the process is alive, with the build revision that is running |
@@ -132,6 +135,13 @@ python scripts/replay.py --file data/v2/train.parquet --shuffle --shift 0.2 # st
 python scripts/replay.py --file data/v2/train.parquet --limit 300 --rate 5 --broken  # 5xx
 ```
 
+**Shadow mode.** When the registry has a `challenger` alias, the app loads that version next to the champion. The challenger scores the same requests and the same live snapshots, its answers are logged and measured, and they are never returned to a user. That shows how a candidate would behave on real traffic before it is trusted with it.
+
+```bash
+python -m ml.challenger set 1 --model-name velib-forecaster     # then reload the app
+python -m ml.challenger clear --model-name velib-forecaster
+```
+
 **Live accuracy.** The truth for a 60-minute forecast arrives 60 minutes later. Every 10 minutes the app takes the collector's snapshot from an hour ago, predicts all stations with the serving model, and compares with the newest snapshot. The result is the model's error on real data, next to the no-change error on the same stations. It does not depend on user traffic.
 
 What to do when an alert arrives is in [RUNBOOK.md](RUNBOOK.md).
@@ -172,6 +182,7 @@ Deployment details, the twelve factors and how to reproduce a deployment are in 
 - `collector/`: scheduled Vélib' snapshot collector
 - `infra/`: Azure resources as code (collector timer)
 - `monitoring/`: Prometheus configuration, Grafana dashboard, alert rules
-- `scripts/`: test model builder and smoke test
+- `e2e/`: browser tests of the web page and the load test, run against the staging container
+- `scripts/`: test model builder, smoke test, traffic replay, deploy and refresh helpers, DORA metrics
 - `tests/`: automated tests
 - `.github/workflows/`: GitHub Actions

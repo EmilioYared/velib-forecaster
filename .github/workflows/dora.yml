@@ -1,0 +1,29 @@
+name: DORA metrics
+
+# The four delivery metrics, computed from this repository's own deploy history.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_run:
+    workflows: [Deploy]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  dora:
+    name: Compute the four metrics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Compute
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/dora.py | tee dora.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dora-${{ github.run_number }}
+          path: dora.md

@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vélib' Forecaster</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+  :root { --ink:#14212b; --muted:#5c6b78; --line:#dfe5ea; --soft:#f4f7f9; --brand:#0b6e63; --brand-dark:#084f47;
+          --brand-soft:#e2f3f0; --warn:#a4470f; --warn-soft:#fdeee5; --card:#fff; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 "Segoe UI", system-ui, -apple-system, Arial, sans-serif; color:var(--ink); background:var(--soft); }
+  header { background:linear-gradient(120deg, var(--brand-dark), var(--brand)); color:#fff; padding:14px 22px;
+           display:flex; align-items:center; gap:16px; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0; font-weight:650; letter-spacing:-.2px; }
+  header p { margin:0; opacity:.85; font-size:13.5px; flex:1; min-width:220px; }
+  .badge { background:rgba(255,255,255,.16); border:1px solid rgba(255,255,255,.35); border-radius:20px; padding:4px 12px; font-size:13px; white-space:nowrap; }
+  .badge b { font-weight:650; }
+  main { display:grid; grid-template-columns: 380px 1fr; gap:16px; padding:16px; max-width:1400px; margin:0 auto; }
+  @media (max-width: 880px) { main { grid-template-columns: 1fr; } #map { height:340px; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .card + .card { margin-top:14px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:1px; color:var(--muted); margin:0 0 10px; font-weight:650; }
+  label { display:block; font-size:13px; color:var(--muted); margin-bottom:4px; }
+  input[type=search], input[type=number] { width:100%; padding:9px 11px; border:1px solid #c5d0d8; border-radius:7px; font:inherit; }
+  input:focus-visible, button:focus-visible, li:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+  #results { list-style:none; margin:8px 0 0; padding:0; max-height:190px; overflow:auto; border:1px solid var(--line); border-radius:7px; }
+  #results:empty { display:none; }
+  #results li { padding:7px 11px; cursor:pointer; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; gap:8px; }
+  #results li:last-child { border-bottom:0; }
+  #results li:hover, #results li[aria-selected=true] { background:var(--brand-soft); }
+  #results small { color:var(--muted); white-space:nowrap; }
+  .station-name { font-size:17px; font-weight:650; margin:0 0 2px; }
+  .muted { color:var(--muted); font-size:13px; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
+  button { font:inherit; font-weight:600; border:0; border-radius:7px; padding:10px 14px; cursor:pointer; background:var(--brand); color:#fff; }
+  button.secondary { background:#fff; color:var(--brand-dark); border:1px solid var(--brand); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .actions { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  #result { margin-top:14px; border-radius:9px; padding:14px; background:var(--brand-soft); border-left:4px solid var(--brand); }
+  #result.error { background:var(--warn-soft); border-left-color:var(--warn); color:var(--warn); }
+  #result[hidden] { display:none; }
+  .big { font-size:38px; font-weight:700; line-height:1.1; letter-spacing:-1px; }
+  .big small { font-size:15px; font-weight:500; letter-spacing:0; color:var(--muted); }
+  .trend { font-weight:600; margin-top:2px; }
+  .bars { display:grid; gap:8px; }
+  .bar { display:grid; grid-template-columns:90px 1fr 52px; align-items:center; gap:8px; font-size:13.5px; }
+  .bar span.track { background:var(--soft); border-radius:5px; height:14px; overflow:hidden; }
+  .bar span.fill { display:block; height:100%; background:#9aa7b2; border-radius:5px; }
+  .bar.model span.fill { background:var(--brand); }
+  .bar b { text-align:right; font-variant-numeric:tabular-nums; }
+  #map { height:calc(100vh - 110px); min-height:420px; border-radius:10px; border:1px solid var(--line); }
+  footer { text-align:center; color:var(--muted); font-size:12.5px; padding:4px 16px 18px; }
+  footer a { color:var(--brand-dark); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Vélib' Forecaster</h1>
+  <p>How many bikes will a Paris station have in 60 minutes?</p>
+  <span class="badge" id="model-badge" data-testid="model-badge">model: loading…</span>
+</header>
+
+<main>
+  <section aria-label="Prediction">
+    <div class="card">
+      <h2>1. Choose a station</h2>
+      <label for="search">Search by name, or click a station on the map</label>
+      <input id="search" type="search" placeholder="e.g. Bastille, Gare de Lyon…" autocomplete="off" data-testid="search">
+      <ul id="results" role="listbox" aria-label="Matching stations" data-testid="results"></ul>
+      <p class="muted" id="catalog-status" data-testid="catalog-status">Loading stations…</p>
+    </div>
+
+    <div class="card" id="station-card" hidden>
+      <h2>2. Predict</h2>
+      <p class="station-name" id="station-name" data-testid="station-name"></p>
+      <p class="muted" id="station-meta"></p>
+      <div class="actions">
+        <button id="predict-live" data-testid="predict-live">Predict from the live state</button>
+      </div>
+      <details style="margin-top:12px">
+        <summary class="muted" style="cursor:pointer">What if the station looked different?</summary>
+        <div class="row">
+          <div><label for="bikes">Bikes now</label><input id="bikes" type="number" min="0" max="150" value="5" data-testid="bikes"></div>
+          <div><label for="docks">Free docks now</label><input id="docks" type="number" min="0" max="150" value="15" data-testid="docks"></div>
+        </div>
+        <div class="actions"><button class="secondary" id="predict-whatif" data-testid="predict-whatif">Predict this what-if</button></div>
+      </details>
+      <div id="result" hidden role="status" aria-live="polite" data-testid="result"></div>
+    </div>
+
+    <div class="card">
+      <h2>Is the model right? Live check</h2>
+      <div id="accuracy" data-testid="accuracy" class="muted">Loading…</div>
+    </div>
+  </section>
+
+  <div id="map" aria-label="Map of stations" data-testid="map"></div>
+</main>
+
+<footer>
+  Data: Vélib' Métropole open data. <a href="/docs">API documentation</a> · <a href="/model-info">model info</a> · <a href="/accuracy">live accuracy</a>
+</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { stations: [], byId: new Map(), selected: null, map: null, markers: new Map() };
+
+async function getJson(url, options) {
+  const response = await fetch(url, options);
+  let body = null;
+  try { body = await response.json(); } catch (_) { /* not JSON */ }
+  return { ok: response.ok, status: response.status, body };
+}
+
+function text(node, value) { node.textContent = value; }
+
+async function loadModel() {
+  const { ok, body } = await getJson("/model-info");
+  const badge = $("model-badge");
+  badge.replaceChildren();
+  if (!ok) { text(badge, "model: not ready"); return; }
+  const strong = document.createElement("b");
+  text(strong, "version " + body.version);
+  badge.append("model: ", strong, " · trained on " + (body.dataset_version || "?"));
+}
+
+async function loadAccuracy() {
+  const { ok, body } = await getJson("/accuracy");
+  const box = $("accuracy");
+  box.replaceChildren();
+  if (!ok || !body || body.status !== "ok") {
+    text(box, body && body.status === "disabled" ? "Live accuracy is not configured on this instance." : "No live check available yet.");
+    return;
+  }
+  box.classList.remove("muted");
+  const max = Math.max(body.mae, body.naive_mae, 0.01);
+  const bars = document.createElement("div");
+  bars.className = "bars";
+  for (const [label, value, cls] of [["This model", body.mae, "model"], ["No change", body.naive_mae, ""]]) {
+    const row = document.createElement("div"); row.className = "bar " + cls;
+    const name = document.createElement("span"); text(name, label);
+    const track = document.createElement("span"); track.className = "track";
+    const fill = document.createElement("span"); fill.className = "fill"; fill.style.width = (100 * value / max).toFixed(1) + "%";
+    track.append(fill);
+    const number = document.createElement("b"); text(number, value.toFixed(2));
+    row.append(name, track, number); bars.append(row);
+  }
+  const note = document.createElement("p"); note.className = "muted"; note.style.margin = "10px 0 0";
+  const gain = 100 * body.gain_over_naive;
+  const when = new Date(body.observed_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  text(note, `Average error in bikes over ${body.stations} stations, checked against the real counts at ${when}. ` +
+    (gain >= 0 ? `The model is ${gain.toFixed(0)}% better than assuming nothing changes.` : `Right now the model is ${Math.abs(gain).toFixed(0)}% worse than assuming nothing changes.`));
+  box.append(bars, note);
+}
+
+function renderResults(query) {
+  const list = $("results");
+  list.replaceChildren();
+  const q = query.trim().toLowerCase();
+  if (q.length < 2) return;
+  const matches = state.stations.filter((s) => s.name.toLowerCase().includes(q)).slice(0, 30);
+  for (const station of matches) {
+    const item = document.createElement("li");
+    item.setAttribute("role", "option"); item.tabIndex = 0; item.dataset.id = station.station_id;
+    const name = document.createElement("span"); text(name, station.name);
+    const size = document.createElement("small"); text(size, station.capacity + " docks");
+    item.append(name, size);
+    item.addEventListener("click", () => select(station.station_id));
+    item.addEventListener("keydown", (event) => { if (event.key === "Enter") select(station.station_id); });
+    list.append(item);
+  }
+}
+
+function select(id) {
+  const station = state.byId.get(Number(id));
+  if (!station) return;
+  state.selected = station;
+  $("station-card").hidden = false;
+  text($("station-name"), station.name);
+  text($("station-meta"), `Station ${station.station_id} · ${station.capacity} docks`);
+  $("result").hidden = true;
+  $("results").replaceChildren();
+  $("search").value = station.name;
+  if (state.map) {
+    state.map.setView([station.lat, station.lon], Math.max(state.map.getZoom(), 15));
+    const marker = state.markers.get(station.station_id);
+    if (marker) marker.openPopup();
+  }
+}
+
+function showError(message) {
+  const box = $("result");
+  box.hidden = false; box.className = "error"; box.replaceChildren();
+  text(box, message);
+}
+
+function showPrediction(body) {
+  const box = $("result");
+  box.hidden = false; box.className = ""; box.replaceChildren();
+  const change = body.predicted_bikes - body.current_bikes;
+  const big = document.createElement("div"); big.className = "big"; big.dataset.testid = "predicted";
+  text(big, body.predicted_bikes.toFixed(1) + " ");
+  const unit = document.createElement("small"); text(unit, "bikes in 60 minutes"); big.append(unit);
+  const trend = document.createElement("div"); trend.className = "trend";
+  text(trend, Math.abs(change) < 0.5 ? "→ about the same as now" : change > 0 ? `↑ about ${change.toFixed(1)} more than now` : `↓ about ${Math.abs(change).toFixed(1)} fewer than now`);
+  const detail = document.createElement("p"); detail.className = "muted"; detail.style.margin = "8px 0 0";
+  const at = new Date(body.predicted_for).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  text(detail, `Now: ${body.current_bikes} bikes of ${body.capacity} (${body.input_source === "live" ? "live state" : "your what-if"}). ` +
+    `Forecast for ${at}. Answered by model version ${body.model.version}.`);
+  box.append(big, trend, detail);
+}
+
+async function predict(payload) {
+  for (const id of ["predict-live", "predict-whatif"]) $(id).disabled = true;
+  try {
+    const { ok, status, body } = await getJson("/predict", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+    });
+    if (ok) { showPrediction(body); return; }
+    const detail = body && body.detail;
+    const message = Array.isArray(detail) ? detail.map((d) => d.msg).join("; ") : detail || "unexpected answer";
+    showError(status === 409 ? "This station is not reporting right now. Try a what-if instead." :
+              status === 503 ? "The service cannot answer right now: " + message :
+              "The request was refused: " + message);
+  } catch (error) {
+    showError("The service could not be reached.");
+  } finally {
+    for (const id of ["predict-live", "predict-whatif"]) $(id).disabled = false;
+  }
+}
+
+function drawMap() {
+  if (!window.L || !state.stations.length) return;
+  state.map = L.map("map", { preferCanvas: true }).setView([48.8589, 2.347], 12);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19, attribution: "&copy; OpenStreetMap contributors",
+  }).addTo(state.map);
+  for (const station of state.stations) {
+    const marker = L.circleMarker([station.lat, station.lon], { radius: 4, weight: 1, color: "#084f47", fillColor: "#0b6e63", fillOpacity: .75 });
+    const label = document.createElement("span"); text(label, station.name);
+    marker.bindPopup(label);
+    marker.on("click", () => select(station.station_id));
+    marker.addTo(state.map);
+    state.markers.set(station.station_id, marker);
+  }
+}
+
+async function loadStations() {
+  const { ok, body } = await getJson("/stations");
+  const status = $("catalog-status");
+  if (!ok || !Array.isArray(body)) { text(status, "The station list is not available right now."); return; }
+  state.stations = body.sort((a, b) => a.name.localeCompare(b.name));
+  for (const station of state.stations) state.byId.set(station.station_id, station);
+  text(status, `${state.stations.length} stations known to the model.`);
+  drawMap();
+}
+
+$("search").addEventListener("input", (event) => renderResults(event.target.value));
+$("predict-live").addEventListener("click", () => state.selected && predict({ station_id: state.selected.station_id }));
+$("predict-whatif").addEventListener("click", () => state.selected && predict({
+  station_id: state.selected.station_id, bikes: Number($("bikes").value), docks: Number($("docks").value),
+}));
+
+loadModel(); loadAccuracy(); loadStations();
+setInterval(loadAccuracy, 5 * 60 * 1000);
+</script>
+</body>
+</html>

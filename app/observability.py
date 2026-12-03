@@ -90,6 +90,23 @@ class Metrics:
             registry=self.registry,
         )
 
+        self.shadow_predictions = Counter(
+            "shadow_predictions_total",
+            "Requests also scored by the challenger. Its answer is never returned",
+            ["champion_version", "challenger_version"],
+            registry=self.registry,
+        )
+        self.shadow_difference = Histogram(
+            "shadow_prediction_difference_bikes",
+            "Absolute difference between the champion's and the challenger's prediction",
+            buckets=(0.1, 0.25, 0.5, 1, 2, 3, 5, 10),
+            registry=self.registry,
+        )
+        self.live_challenger_mae = Gauge(
+            "live_challenger_mae",
+            "Error of the challenger on the same live snapshots as live_mae, in bikes",
+            registry=self.registry,
+        )
         self.live_mae = Gauge(
             "live_mae",
             "Error of the serving model on the latest pair of live snapshots, in bikes",

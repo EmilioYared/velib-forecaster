@@ -673,7 +673,7 @@
             "uid": "prometheus"
           },
           "expr": "live_mae{job=\"$job\"}",
-          "legendFormat": "model",
+          "legendFormat": "champion",
           "refId": "A",
           "instant": false,
           "range": true
@@ -686,6 +686,17 @@
           "expr": "live_naive_mae{job=\"$job\"}",
           "legendFormat": "no change",
           "refId": "B",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "live_challenger_mae{job=\"$job\"}",
+          "legendFormat": "challenger (shadow)",
+          "refId": "C",
           "instant": false,
           "range": true
         }
@@ -823,6 +834,65 @@
           "calcs": [
             "lastNotNull"
           ]
+        }
+      }
+    },
+    {
+      "id": 15,
+      "title": "Shadow mode: champion against challenger on the same requests",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "description": "How far the challenger's answer is from the champion's, in bikes, on requests both scored. The challenger's answer is never returned to a user.",
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.5, sum by (le) (rate(shadow_prediction_difference_bikes_bucket{job=\"$job\"}[5m])))",
+          "legendFormat": "median difference",
+          "refId": "A",
+          "instant": false,
+          "range": true
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(shadow_prediction_difference_bikes_bucket{job=\"$job\"}[5m])))",
+          "legendFormat": "95th percentile",
+          "refId": "B",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {},
+          "min": 0,
+          "decimals": 2
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi"
         }
       }
     }

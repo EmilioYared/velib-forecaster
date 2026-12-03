@@ -28,10 +28,25 @@ runs:
         REGISTRY_USER: ${{ inputs.username }}
         REGISTRY_PASSWORD: ${{ inputs.password }}
       run: |
-        version=$(curl --silent --show-error --fail --user "$REGISTRY_USER:$REGISTRY_PASSWORD" \
-          --get "$TRACKING_URI/api/2.0/mlflow/registered-models/alias" \
-          --data-urlencode "name=$MODEL_NAME" --data-urlencode "alias=champion" \
-          | python3 -c "import json, sys; print(json.load(sys.stdin)['model_version']['version'])")
-        test -n "$version"
+        # The registry is a hosted service and sometimes answers with an empty body or an error
+        # page. Retry a few times, and say what came back if it never works.
+        version=""
+        for attempt in 1 2 3 4 5 6; do
+          status=$(curl --silent --show-error --max-time 30 --output body.json --write-out '%{http_code}' \
+            --user "$REGISTRY_USER:$REGISTRY_PASSWORD" \
+            --get "$TRACKING_URI/api/2.0/mlflow/registered-models/alias" \
+            --data-urlencode "name=$MODEL_NAME" --data-urlencode "alias=champion" || echo "000")
+          version=$(python3 -c "import json; print(json.load(open('body.json'))['model_version']['version'])" 2>/dev/null || true)
+          if [ "$status" = "200" ] && [ -n "$version" ]; then break; fi
+          echo "attempt $attempt: HTTP $status, $(wc -c < body.json 2>/dev/null || echo 0) bytes, no version yet"
+          version=""
+          sleep $((attempt * 10))
+        done
+        if [ -z "$version" ]; then
+          echo "::error::Could not resolve champion of $MODEL_NAME. Last answer: HTTP $status"
+          head -c 300 body.json || true
+          exit 1
+        fi
+        rm -f body.json
         echo "version=$version" >> "$GITHUB_OUTPUT"
         echo "champion of $MODEL_NAME is version $version"

@@ -9,12 +9,14 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol
 
 import structlog
 from fastapi import FastAPI, Header, HTTPException, Request, Response
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import (
     AwareDatetime,
@@ -26,7 +28,7 @@ from pydantic import (
 )
 
 from app.accuracy import AccuracyMonitor, AzureSnapshots, SnapshotStore
-from app.live import LiveFeed, LiveFeedError, StationState
+from app.live import LiveFeed, LiveFeedError, StationInfo, StationState
 from app.model_loader import (
     LoadedModel,
     LocalBackend,
@@ -40,6 +42,7 @@ from app.settings import Settings
 log = structlog.get_logger("velib.app")
 
 HORIZON_MINUTES = 60
+STATIC = Path(__file__).parent / "static"
 MAX_STATION_SIZE = 150
 
 
@@ -58,6 +61,8 @@ def backend_from_settings(settings: Settings) -> ModelBackend:
 class StationSource(Protocol):
     def station(self, station_id: int) -> StationState | None: ...
 
+    def catalog(self) -> list[StationInfo]: ...
+
 
 class ModelState:
     """Holds the loaded model. The app is ready only after a test prediction has worked."""
@@ -69,6 +74,8 @@ class ModelState:
         self._on_loaded = on_loaded
         self._lock = threading.Lock()
         self._model: LoadedModel | None = None
+        # A second model scored in the shadow of the champion. Its answers are never returned.
+        self.challenger: LoadedModel | None = None
         self.last_error: str | None = "model not loaded yet"
 
     @property
@@ -89,6 +96,7 @@ class ModelState:
                 return False
             self._model = candidate
             self.last_error = None
+            self.challenger = self._load_challenger(candidate)
             if self._on_loaded:
                 self._on_loaded(candidate)
             log.info(
@@ -99,8 +107,24 @@ class ModelState:
                 dataset_version=candidate.dataset_version,
                 source=candidate.source,
                 drift_reference=candidate.profile is not None,
+                challenger_version=self.challenger.version if self.challenger else None,
             )
             return True
+
+    def _load_challenger(self, champion: LoadedModel) -> LoadedModel | None:
+        """Shadow mode is optional. Any problem with the challenger leaves the champion alone."""
+        load = getattr(self._backend, "load_challenger", None)
+        if load is None:
+            return None
+        try:
+            challenger: LoadedModel | None = load()
+            if challenger is None or challenger.version == champion.version:
+                return None
+            challenger.predict(min(challenger.station_ids), bikes=5, docks=5, ts=datetime.now(UTC))
+            return challenger
+        except Exception as exc:
+            log.warning("challenger_load_failed", reason=str(exc))
+            return None
 
 
 class PredictRequest(BaseModel):
@@ -183,7 +207,13 @@ def create_app(
             settings.azure_storage_sas_token.get_secret_value(),
         )
     accuracy = (
-        AccuracyMonitor(snapshots, lambda: state.model, metrics, settings.accuracy_interval_seconds)
+        AccuracyMonitor(
+            snapshots,
+            lambda: state.model,
+            metrics,
+            settings.accuracy_interval_seconds,
+            current_challenger=lambda: state.challenger,
+        )
         if snapshots is not None
         else None
     )
@@ -249,8 +279,19 @@ def create_app(
         return model
 
     @app.get("/", include_in_schema=False)
-    def root() -> RedirectResponse:
-        return RedirectResponse("/docs")
+    def root() -> FileResponse:
+        """The web page: pick a station, get a forecast, see how the model is doing."""
+        return FileResponse(STATIC / "index.html", media_type="text/html")
+
+    @app.get("/stations")
+    def stations() -> list[dict[str, Any]]:
+        """Stations the serving model knows, with their name, position and size."""
+        model = ready_model()
+        try:
+            catalog = feed.catalog()
+        except LiveFeedError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return [asdict(info) for info in catalog if info.station_id in model.station_ids]
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -267,7 +308,8 @@ def create_app(
 
     @app.get("/model-info")
     def model_info() -> dict[str, Any]:
-        return ready_model().info()
+        challenger = state.challenger.version if state.challenger else None
+        return {**ready_model().info(), "challenger_version": challenger}
 
     @app.get("/accuracy")
     def live_accuracy() -> dict[str, Any]:
@@ -276,7 +318,9 @@ def create_app(
             return {"status": "disabled", "reason": "no snapshot store configured"}
         if accuracy.latest is None:
             return {"status": "unavailable", "reason": accuracy.last_error}
-        return {"status": "ok", **accuracy.latest.to_dict()}
+        shadow = accuracy.challenger_latest
+        challenger = {"version": shadow.model_version, "mae": shadow.mae} if shadow else None
+        return {"status": "ok", **accuracy.latest.to_dict(), "challenger": challenger}
 
     @app.get("/metrics", include_in_schema=False)
     def metrics_endpoint() -> Response:
@@ -336,6 +380,24 @@ def create_app(
         predicted, features = model.explain(request.station_id, bikes, docks, at)
         latency_ms = round((time.perf_counter() - started) * 1000, 2)
 
+        shadow: dict[str, Any] = {}
+        challenger = state.challenger
+        if challenger is not None and request.station_id in challenger.station_ids:
+            # The challenger sees the same request. Whatever happens here, the user gets the
+            # champion's answer.
+            try:
+                other = challenger.predict(request.station_id, bikes, docks, at)
+                metrics.shadow_predictions.labels(
+                    champion_version=model.version, challenger_version=challenger.version
+                ).inc()
+                metrics.shadow_difference.observe(abs(other - predicted))
+                shadow = {
+                    "challenger_version": challenger.version,
+                    "challenger_predicted_bikes": round(other, 2),
+                }
+            except Exception as exc:
+                log.warning("challenger_prediction_failed", reason=repr(exc))
+
         direction = trend(predicted - bikes)
         metrics.predictions.labels(prediction=direction, model_version=model.version).inc()
         drift.add(features)
@@ -351,6 +413,7 @@ def create_app(
             latency_ms=latency_ms,
             n_features=len(features),
             n_missing=sum(1 for value in features.values() if math.isnan(value)),
+            **shadow,
         )
         return PredictResponse(
             station_id=request.station_id,
