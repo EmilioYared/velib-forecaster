@@ -49,11 +49,12 @@ A FastAPI service that predicts the number of bikes at a station 60 minutes ahea
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /predict` | Prediction for one station. Send only `station_id` to use the station's live state, or add `bikes` and `docks` for a what-if |
+| `POST /predict` | Prediction for one station. Send only `station_id` to use the station's live state, or add `bikes` and `docks` for a what-if. A what-if may also set `ts` (ISO time with offset) to ask about another moment |
 | `GET /model-info` | Name, version, alias, run id and dataset version of the loaded model |
 | `GET /ready` | 200 only when the approved model is loaded and has made a test prediction, otherwise 503 with the reason |
 | `GET /health` | 200 while the process is alive, with the build revision that is running |
 | `POST /admin/reload` | Load the current champion and switch to it only if it can predict. Needs the `X-Admin-Token` header. Used by the training and rollback workflows |
+| `GET /metrics` | Prometheus metrics: requests, latency, predictions by trend and model version, model version served, drift per feature |
 | `GET /docs` | Interactive API documentation |
 
 The model comes from the MLflow Model Registry: the app resolves the `champion` alias to a concrete version at start-up and loads that version. If the registry is unreachable the app stays up, answers 503 on `/ready`, and retries.
@@ -70,6 +71,8 @@ curl -X POST http://localhost:8000/predict -H "Content-Type: application/json"  
  "model": {"name": "velib-forecaster", "version": "test-1"}}
 ```
 
+Every response carries an `X-Request-ID` header. Send your own to follow a request through the logs.
+
 Errors: 422 for a malformed or out-of-range body, 404 for a station the model does not know, 409 when the station is not reporting in the live feed, 503 when the model is not ready or the live feed is down.
 
 Settings, all from the environment (see `.env.example`):
@@ -83,6 +86,8 @@ Settings, all from the environment (see `.env.example`):
 | `MLFLOW_TRACKING_USERNAME`, `MLFLOW_TRACKING_PASSWORD` | Registry credentials (secret) |
 | `ADMIN_TOKEN` | Shared secret for `/admin/reload` (secret). The endpoint is disabled when unset |
 | `APP_REVISION` | Build revision shown by `/health`. Set in the image |
+| `LOG_LEVEL` | Level of the JSON logs written to standard output. Default `INFO` |
+| `FAULT_INJECTION` | Alert drills only. Lets a request ask for a failure. Default off, never set in production |
 
 Run it locally with the synthetic test model:
 
