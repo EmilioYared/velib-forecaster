@@ -8,6 +8,7 @@ Two backends share one interface:
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +18,8 @@ import mlflow
 import mlflow.pyfunc
 import pandas as pd
 from mlflow.tracking import MlflowClient
+
+from ml.drift import PROFILE_ARTIFACT
 
 
 class ModelLoadError(RuntimeError):
@@ -34,11 +37,26 @@ class LoadedModel:
     loaded_at: datetime
     station_ids: frozenset[int]
     _pyfunc: Any
+    # Summary of the training features, the reference for drift. None when the run has none.
+    profile: dict[str, Any] | None = None
 
     def predict(self, station_id: int, bikes: int, docks: int, ts: datetime) -> float:
         """Predicted number of bikes at the station 60 minutes after `ts`."""
         row = pd.DataFrame([{"station_id": station_id, "bikes": bikes, "docks": docks, "ts": ts}])
         return float(self._pyfunc.predict(row)[0])
+
+    def explain(
+        self, station_id: int, bikes: int, docks: int, ts: datetime
+    ) -> tuple[float, dict[str, float]]:
+        """The prediction and the feature values the model saw, for logs and drift."""
+        row = pd.DataFrame([{"station_id": station_id, "bikes": bikes, "docks": docks, "ts": ts}])
+        predicted = float(self._pyfunc.predict(row)[0])
+        try:
+            frame = self._pyfunc.unwrap_python_model().features(row)
+            features = {name: float(value) for name, value in frame.iloc[0].items()}
+        except Exception:
+            features = {}
+        return predicted, features
 
     def info(self) -> dict[str, Any]:
         return {
@@ -83,6 +101,10 @@ class LocalBackend:
         except Exception as exc:
             raise ModelLoadError(f"cannot load local model: {exc}") from exc
         metadata = pyfunc.metadata.metadata or {}
+        profile_path = self.path / PROFILE_ARTIFACT
+        profile = None
+        if profile_path.exists():
+            profile = json.loads(profile_path.read_text(encoding="utf-8"))
         return _wrap(
             pyfunc,
             name=self.name,
@@ -91,6 +113,7 @@ class LocalBackend:
             run_id=None,
             dataset_version=metadata.get("dataset_version"),
             source="local",
+            profile=profile,
         )
 
 
@@ -120,4 +143,19 @@ class RegistryBackend:
             run_id=approved.run_id,
             dataset_version=tags.get("dataset_version") or metadata.get("dataset_version"),
             source="registry",
+            profile=self._profile(approved.run_id),
         )
+
+    @staticmethod
+    def _profile(run_id: str | None) -> dict[str, Any] | None:
+        """The training profile logged with the model's run. Missing is fine: no drift metric."""
+        if not run_id:
+            return None
+        try:
+            path = mlflow.artifacts.download_artifacts(
+                run_id=run_id, artifact_path=PROFILE_ARTIFACT
+            )
+            loaded: dict[str, Any] = json.loads(Path(path).read_text(encoding="utf-8"))
+            return loaded
+        except Exception:
+            return None
