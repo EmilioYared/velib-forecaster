@@ -21,6 +21,8 @@ from mlflow.tracking import MlflowClient
 
 from ml.drift import PROFILE_ARTIFACT
 
+CHALLENGER_ALIAS = "challenger"
+
 
 class ModelLoadError(RuntimeError):
     """The model could not be loaded. The app stays not ready."""
@@ -128,22 +130,34 @@ class RegistryBackend:
     alias: str
 
     def load(self) -> LoadedModel:
+        return self._load_alias(self.alias)
+
+    def load_challenger(self) -> LoadedModel | None:
+        """The version behind the `challenger` alias, or None when there is none."""
+        client = MlflowClient(tracking_uri=self.tracking_uri, registry_uri=self.tracking_uri)
+        try:
+            client.get_model_version_by_alias(self.name, CHALLENGER_ALIAS)
+        except Exception:
+            return None
+        return self._load_alias(CHALLENGER_ALIAS)
+
+    def _load_alias(self, alias: str) -> LoadedModel:
         try:
             client = MlflowClient(tracking_uri=self.tracking_uri, registry_uri=self.tracking_uri)
-            approved = client.get_model_version_by_alias(self.name, self.alias)
+            approved = client.get_model_version_by_alias(self.name, alias)
             mlflow.set_tracking_uri(self.tracking_uri)
             mlflow.set_registry_uri(self.tracking_uri)
             # Load by version number, not by alias: the alias can move while we download.
             pyfunc = mlflow.pyfunc.load_model(f"models:/{self.name}/{approved.version}")
         except Exception as exc:
-            raise ModelLoadError(f"cannot load {self.name}@{self.alias}: {exc}") from exc
+            raise ModelLoadError(f"cannot load {self.name}@{alias}: {exc}") from exc
         metadata = pyfunc.metadata.metadata or {}
         tags = approved.tags or {}
         return _wrap(
             pyfunc,
             name=self.name,
             version=str(approved.version),
-            alias=self.alias,
+            alias=alias,
             run_id=approved.run_id,
             dataset_version=tags.get("dataset_version") or metadata.get("dataset_version"),
             source="registry",

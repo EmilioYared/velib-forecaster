@@ -134,6 +134,13 @@ python scripts/replay.py --file data/v2/train.parquet --shuffle --shift 0.2 # st
 python scripts/replay.py --file data/v2/train.parquet --limit 300 --rate 5 --broken  # 5xx
 ```
 
+**Shadow mode.** When the registry has a `challenger` alias, the app loads that version next to the champion. The challenger scores the same requests and the same live snapshots, its answers are logged and measured, and they are never returned to a user. That shows how a candidate would behave on real traffic before it is trusted with it.
+
+```bash
+python -m ml.challenger set 1 --model-name velib-forecaster     # then reload the app
+python -m ml.challenger clear --model-name velib-forecaster
+```
+
 **Live accuracy.** The truth for a 60-minute forecast arrives 60 minutes later. Every 10 minutes the app takes the collector's snapshot from an hour ago, predicts all stations with the serving model, and compares with the newest snapshot. The result is the model's error on real data, next to the no-change error on the same stations. It does not depend on user traffic.
 
 What to do when an alert arrives is in [RUNBOOK.md](RUNBOOK.md).

@@ -16,6 +16,7 @@ from mlflow.exceptions import MlflowException
 from mlflow.tracking import MlflowClient
 
 ALIAS = "champion"
+CHALLENGER_ALIAS = "challenger"
 
 
 class RegistryError(RuntimeError):
@@ -95,6 +96,26 @@ class Registry:
             self._client.set_model_version_tag(self.model_name, str(version), key, value)
         self._client.set_registered_model_alias(self.model_name, ALIAS, str(version))
         return self.get(version)
+
+    def set_challenger(self, version: str) -> Version:
+        """Point the challenger alias at a version. The app then scores it in shadow mode."""
+        target = self.get(version)
+        champion = self.champion()
+        if champion is not None and champion.version == target.version:
+            raise RegistryError(f"version {version} is the champion, it cannot shadow itself")
+        self._client.set_registered_model_alias(self.model_name, CHALLENGER_ALIAS, target.version)
+        return target
+
+    def challenger(self) -> Version | None:
+        try:
+            found = self._client.get_model_version_by_alias(self.model_name, CHALLENGER_ALIAS)
+        except MlflowException:
+            return None
+        return self._wrap(found)
+
+    def clear_challenger(self) -> None:
+        if self.challenger() is not None:
+            self._client.delete_registered_model_alias(self.model_name, CHALLENGER_ALIAS)
 
     def rollback(self, version: str) -> tuple[Version | None, Version]:
         """Move the alias back to a previously approved version. Returns (before, after)."""
