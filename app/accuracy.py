@@ -156,9 +156,12 @@ class AccuracyMonitor:
         metrics: Metrics,
         interval_seconds: float,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        current_challenger: Callable[[], LoadedModel | None] = lambda: None,
     ) -> None:
         self._store = store
         self._current_model = current_model
+        self._current_challenger = current_challenger
+        self.challenger_latest: Accuracy | None = None
         self._metrics = metrics
         self._interval = interval_seconds
         self._clock = clock
@@ -182,10 +185,21 @@ class AccuracyMonitor:
                 self.last_error = "no pair of snapshots 60 minutes apart"
                 log.warning("live_accuracy_unavailable", reason=self.last_error)
                 return None
-            unchanged = pair[1] == self._last_name
-            if self.latest and unchanged and self.latest.model_version == model.version:
+            challenger = self._current_challenger()
+            shadow_version = (
+                self.challenger_latest.model_version if self.challenger_latest else None
+            )
+            same_models = (
+                self.latest is not None
+                and self.latest.model_version == model.version
+                and shadow_version == (challenger.version if challenger else None)
+            )
+            if pair[1] == self._last_name and same_models:
                 return self.latest
-            result = score(model, self._store.read(pair[0]), self._store.read(pair[1]))
+            earlier, latest = self._store.read(pair[0]), self._store.read(pair[1])
+            result = score(model, earlier, latest)
+            # The challenger is scored on exactly the same snapshots as the champion.
+            shadow = score(challenger, earlier, latest) if challenger else None
         except Exception as exc:
             self.last_error = str(exc)
             log.error("live_accuracy_failed", reason=self.last_error)
@@ -200,7 +214,17 @@ class AccuracyMonitor:
         self._metrics.live_stations.set(result.stations)
         observed = datetime.fromisoformat(result.observed_at)
         self._metrics.live_observed.set(observed.timestamp())
-        log.info("live_accuracy", **result.to_dict())
+        self.challenger_latest = shadow
+        if shadow is not None:
+            self._metrics.live_challenger_mae.set(shadow.mae)
+        else:
+            self._metrics.live_challenger_mae.set(float("nan"))
+        log.info(
+            "live_accuracy",
+            **result.to_dict(),
+            challenger_version=shadow.model_version if shadow else None,
+            challenger_mae=shadow.mae if shadow else None,
+        )
         return result
 
     def start(self) -> None:

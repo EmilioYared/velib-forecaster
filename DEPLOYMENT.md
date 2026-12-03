@@ -19,7 +19,7 @@ The free plan stops the container after about 15 minutes without traffic. The ne
 | Event | Workflow | What runs | Result |
 |---|---|---|---|
 | Pull request into `dev`, `staging` or `main` | `ci.yml` | Lint, type checks, tests with coverage, image build, container smoke test with a test model | Four required checks. A failing PR cannot merge |
-| Push to `staging` (a merged promotion PR) | `staging.yml` | Build the image once, start it against the real registry with the **staging** model, smoke test, test the reload endpoint, push the image | A validated image in GHCR tagged with the commit SHA and the tree hash |
+| Push to `staging` (a merged promotion PR) | `staging.yml` | Build the image once, start it against the real registry with the **staging** model, smoke test, test the reload endpoint, browser tests, load test with a latency gate, push the image | A validated image in GHCR tagged with the commit SHA and the tree hash |
 | Push to `main` (a merged promotion PR) | `deploy.yml` | Select the validated image, deploy it to Render, wait for readiness, smoke test the live URL, roll back on failure | Production updated with no manual step |
 | Manual, `ct.yml` | Continuous training | Fetch a dataset version, validate, evaluate the champion, train, compare, promote or retain, then reload the live app and verify | A decision, and a new champion serving live when the gates pass |
 | Manual, `rollback.yml` | Rollback | Move `champion` to an approved version, reload the live app, verify | The previous model serving live |
@@ -39,6 +39,10 @@ The free plan stops the container after about 15 minutes without traffic. The ne
 4. Ask Render to deploy the image and wait until Render reports it live.
 5. Smoke test the live URL: wait for the new revision, wait for `/ready`, make a real prediction, check that `/ready`, `/model-info` and the prediction all report the champion version, and that invalid input gets 422.
 6. If step 5 fails, deploy the previous revision's image again, verify it, and fail the run.
+
+## Rollback drill
+
+The automatic rollback only runs when a deploy fails, which should be rare. To prove it works, run the Deploy workflow by hand on `main` with `rollback_drill` ticked. It redeploys the current image, makes the live check expect a model version that does not exist, and lets the rollback step deploy the previous revision's image again and verify it. Production serves the same build throughout. The run ends red on purpose, and counts as a failed deploy in the DORA metrics.
 
 ## Reproducing a deployment by hand
 
