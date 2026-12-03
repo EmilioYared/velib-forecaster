@@ -92,3 +92,32 @@ groups:
               expression: A
               conditions:
                 - evaluator: { type: gte, params: [0.2] }
+
+      - uid: velib-live-accuracy
+        title: Live accuracy degraded
+        condition: C
+        for: 1h
+        # No snapshot pair yet, or live accuracy not configured, is not an incident.
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: On live data the model has been worse than the no-change forecast by more than 0.3 bikes for 1 hour.
+          description: "Review before retraining: check drift, the collector and the time of day. Runbook: RUNBOOK.md, section Live accuracy degraded."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: max(live_mae - live_naive_mae)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0.3] }

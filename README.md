@@ -54,7 +54,8 @@ A FastAPI service that predicts the number of bikes at a station 60 minutes ahea
 | `GET /ready` | 200 only when the approved model is loaded and has made a test prediction, otherwise 503 with the reason |
 | `GET /health` | 200 while the process is alive, with the build revision that is running |
 | `POST /admin/reload` | Load the current champion and switch to it only if it can predict. Needs the `X-Admin-Token` header. Used by the training and rollback workflows |
-| `GET /metrics` | Prometheus metrics: requests, latency, predictions by trend and model version, model version served, drift per feature |
+| `GET /accuracy` | Live accuracy: the serving model's error on the latest real data, next to the error of the no-change forecast on the same stations |
+| `GET /metrics` | Prometheus metrics: requests, latency, predictions by trend and model version, model version served, drift per feature, live accuracy |
 | `GET /docs` | Interactive API documentation |
 
 The model comes from the MLflow Model Registry: the app resolves the `champion` alias to a concrete version at start-up and loads that version. If the registry is unreachable the app stays up, answers 503 on `/ready`, and retries.
@@ -87,6 +88,8 @@ Settings, all from the environment (see `.env.example`):
 | `ADMIN_TOKEN` | Shared secret for `/admin/reload` (secret). The endpoint is disabled when unset |
 | `APP_REVISION` | Build revision shown by `/health`. Set in the image |
 | `LOG_LEVEL` | Level of the JSON logs written to standard output. Default `INFO` |
+| `AZURE_STORAGE_ACCOUNT`, `AZURE_STORAGE_CONTAINER`, `AZURE_STORAGE_SAS_TOKEN` | Read-only access to the collector's snapshots, for live accuracy (the token is a secret). Live accuracy is off when unset |
+| `ACCURACY_INTERVAL_SECONDS` | How often live accuracy is recomputed. Default 600 |
 | `FAULT_INJECTION` | Alert drills only. Lets a request ask for a failure. Default off, never set in production |
 
 Run it locally with the synthetic test model:
@@ -116,8 +119,8 @@ python scripts/smoke_test.py http://localhost:8000 --station 1001 --expect-versi
 |---|---|
 | Prometheus | http://localhost:9090/targets. Scrapes the local API every 5 seconds and the production service every 30 seconds |
 | Grafana | http://localhost:3000 (admin / admin). Dashboard **Vélib' Forecaster API** in the folder Velib, with a **Service** selector for local or production |
-| Dashboard panels | Model version served, API up, requests per second, share of 5xx, 95th percentile latency, predictions per class, drift per feature with the 0.20 line, predictions by model version |
-| Alerts, by email | **API down** (1 minute), **High error rate** (more than 5% of `/predict` in 5xx over 2 minutes), **Data drift** (a feature at or above 0.20 for 2 minutes: investigate, do not retrain automatically) |
+| Dashboard panels | Model version served, API up, requests per second, share of 5xx, 95th percentile latency, predictions per class, drift per feature with the 0.20 line, predictions by model version, live accuracy against the no-change forecast |
+| Alerts, by email | **API down** (1 minute), **High error rate** (more than 5% of `/predict` in 5xx over 2 minutes), **Data drift** (a feature at or above 0.20 for 2 minutes: investigate, do not retrain automatically), **Live accuracy degraded** (the model worse than no change by more than 0.3 bikes for 1 hour) |
 
 Everything is provisioned from files in `monitoring/`: the data source, the dashboard (`monitoring/dashboard.json`), the alert rules and the email contact point. Mail settings come from `.env` (`SMTP_*`, `ALERT_EMAIL`).
 
@@ -128,6 +131,8 @@ python scripts/replay.py --file data/v2/train.parquet --shuffle             # no
 python scripts/replay.py --file data/v2/train.parquet --shuffle --shift 0.2 # stations emptied: drift
 python scripts/replay.py --file data/v2/train.parquet --limit 300 --rate 5 --broken  # 5xx
 ```
+
+**Live accuracy.** The truth for a 60-minute forecast arrives 60 minutes later. Every 10 minutes the app takes the collector's snapshot from an hour ago, predicts all stations with the serving model, and compares with the newest snapshot. The result is the model's error on real data, next to the no-change error on the same stations. It does not depend on user traffic.
 
 What to do when an alert arrives is in [RUNBOOK.md](RUNBOOK.md).
 
