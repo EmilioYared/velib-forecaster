@@ -90,6 +90,27 @@ class Metrics:
             registry=self.registry,
         )
 
+        self.live_mae = Gauge(
+            "live_mae",
+            "Error of the serving model on the latest pair of live snapshots, in bikes",
+            registry=self.registry,
+        )
+        self.live_naive_mae = Gauge(
+            "live_naive_mae",
+            "Error of the no-change forecast on the same stations, in bikes",
+            registry=self.registry,
+        )
+        self.live_stations = Gauge(
+            "live_accuracy_stations",
+            "Stations compared in the latest live accuracy check",
+            registry=self.registry,
+        )
+        self.live_observed = Gauge(
+            "live_accuracy_observed_timestamp_seconds",
+            "Time of the snapshot used as the truth in the latest live accuracy check",
+            registry=self.registry,
+        )
+
     def set_model(self, version: str) -> None:
         self.model_info.clear()
         self.model_info.labels(model_version=version).set(1)

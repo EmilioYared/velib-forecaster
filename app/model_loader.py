@@ -45,6 +45,10 @@ class LoadedModel:
         row = pd.DataFrame([{"station_id": station_id, "bikes": bikes, "docks": docks, "ts": ts}])
         return float(self._pyfunc.predict(row)[0])
 
+    def predict_many(self, rows: pd.DataFrame) -> Any:
+        """Predictions for many stations at once. `rows` has station_id, bikes, docks, ts."""
+        return self._pyfunc.predict(rows)
+
     def explain(
         self, station_id: int, bikes: int, docks: int, ts: datetime
     ) -> tuple[float, dict[str, float]]:
