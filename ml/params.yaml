@@ -1,10 +1,10 @@
 # Training configuration. A change here is a model change: it goes through a pull request,
 # and the commit that made it is logged with every run.
 model:
-  loss: squared_error      # squared_error or absolute_error
+  loss: absolute_error     # squared_error or absolute_error. We report MAE, so we train for it
   max_iter: 300
   learning_rate: 0.1
 profile:
-  leave_one_day_out: false # true removes the target leak from the station profile
-  shrinkage: 0             # pulls rarely seen station/hour profiles towards zero
+  leave_one_day_out: true  # true removes the target leak from the station profile
+  shrinkage: 20            # pulls rarely seen station/hour profiles towards zero
 seed: 0

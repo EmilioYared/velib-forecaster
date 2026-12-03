@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DEFAULT_GBFS_BASE_URL = "https://velib-metropole-opendata.smovengo.cloud/opendata/Velib_Metropole"
@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     app_revision: str = "dev"
 
     log_level: str = "INFO"
+
+    @field_validator("admin_token", mode="before")
+    @classmethod
+    def _empty_token_means_disabled(cls, value: object) -> object:
+        """An empty or blank token must never count as a configured secret."""
+        if value is None:
+            return None
+        text = value.get_secret_value() if isinstance(value, SecretStr) else str(value)
+        return text if text.strip() else None
 
     @model_validator(mode="after")
     def _require_the_source_settings(self) -> Settings:
