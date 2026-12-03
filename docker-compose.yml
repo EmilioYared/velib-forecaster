@@ -1,14 +1,54 @@
-# Local development. Build the test model first:
-#   python -m scripts.make_test_model build/test-model
-#   cp .env.example .env
-#   docker compose up --build
+# Local stack: the API, Prometheus and Grafana.
+#
+#   cp .env.example .env            then fill in the registry and mail settings
+#   docker compose up --build -d
+#
+#   API         http://localhost:8000/docs
+#   Prometheus  http://localhost:9090/targets
+#   Grafana     http://localhost:3000        (admin / admin, dashboard "Vélib' Forecaster API")
 services:
   app:
     build: .
     image: velib-forecaster:local
     env_file: .env
+    environment:
+      # Local only: lets scripts/replay.py --broken produce 5xx answers for the alert drill.
+      FAULT_INJECTION: "true"
     ports:
       - "8000:8000"
     volumes:
       - ./build/test-model:/models/test-model:ro
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  prometheus:
+    image: prom/prometheus:v3.13.5
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:13.3.1
+    environment:
+      GF_SMTP_ENABLED: "true"
+      GF_SMTP_HOST: ${SMTP_HOST:-}
+      GF_SMTP_USER: ${SMTP_USER:-}
+      GF_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      GF_SMTP_FROM_ADDRESS: ${SMTP_FROM:-alerts@example.com}
+      ALERT_EMAIL: ${ALERT_EMAIL:-alerts@example.com}
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/dashboard.json:/var/lib/grafana/dashboards/dashboard.json:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+
+volumes:
+  grafana-data:

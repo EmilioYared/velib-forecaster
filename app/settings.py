@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     app_revision: str = "dev"
 
     log_level: str = "INFO"
+    # Alert drills only: lets a request ask for a failure with the X-Simulate-Failure header.
+    # Never enabled in production.
+    fault_injection: bool = False
 
     @field_validator("admin_token", mode="before")
     @classmethod
