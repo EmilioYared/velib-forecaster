@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app.live import LiveFeedError, StationState
+from app.live import LiveFeedError, StationInfo, StationState
 from app.main import create_app
 from app.model_loader import LocalBackend
 from app.settings import Settings
@@ -21,6 +21,15 @@ class FakeLive:
     def __init__(self) -> None:
         self.states: dict[int, StationState] = {KNOWN_STATION: StationState(bikes=7, docks=13)}
         self.down = False
+
+    def catalog(self) -> list[StationInfo]:
+        if self.down:
+            raise LiveFeedError("cannot fetch the live feed: ConnectionError")
+        return [
+            StationInfo(KNOWN_STATION, "Bastille - Test", 48.853, 2.369, 20),
+            StationInfo(1002, "Gare de Lyon - Test", 48.844, 2.374, 25),
+            StationInfo(UNKNOWN_STATION, "Not in the model", 48.86, 2.35, 30),
+        ]
 
     def station(self, station_id: int) -> StationState | None:
         if self.down:

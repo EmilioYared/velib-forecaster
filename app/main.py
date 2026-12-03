@@ -9,12 +9,14 @@ import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, Protocol
 
 import structlog
 from fastapi import FastAPI, Header, HTTPException, Request, Response
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import (
     AwareDatetime,
@@ -26,7 +28,7 @@ from pydantic import (
 )
 
 from app.accuracy import AccuracyMonitor, AzureSnapshots, SnapshotStore
-from app.live import LiveFeed, LiveFeedError, StationState
+from app.live import LiveFeed, LiveFeedError, StationInfo, StationState
 from app.model_loader import (
     LoadedModel,
     LocalBackend,
@@ -40,6 +42,7 @@ from app.settings import Settings
 log = structlog.get_logger("velib.app")
 
 HORIZON_MINUTES = 60
+STATIC = Path(__file__).parent / "static"
 MAX_STATION_SIZE = 150
 
 
@@ -57,6 +60,8 @@ def backend_from_settings(settings: Settings) -> ModelBackend:
 
 class StationSource(Protocol):
     def station(self, station_id: int) -> StationState | None: ...
+
+    def catalog(self) -> list[StationInfo]: ...
 
 
 class ModelState:
@@ -249,8 +254,19 @@ def create_app(
         return model
 
     @app.get("/", include_in_schema=False)
-    def root() -> RedirectResponse:
-        return RedirectResponse("/docs")
+    def root() -> FileResponse:
+        """The web page: pick a station, get a forecast, see how the model is doing."""
+        return FileResponse(STATIC / "index.html", media_type="text/html")
+
+    @app.get("/stations")
+    def stations() -> list[dict[str, Any]]:
+        """Stations the serving model knows, with their name, position and size."""
+        model = ready_model()
+        try:
+            catalog = feed.catalog()
+        except LiveFeedError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        return [asdict(info) for info in catalog if info.station_id in model.station_ids]
 
     @app.get("/health")
     def health() -> dict[str, str]:
