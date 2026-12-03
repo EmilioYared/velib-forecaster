@@ -89,7 +89,7 @@ jobs:
         run: |
           pip install -r e2e/requirements.txt
           playwright install --with-deps chromium
-          pytest e2e --browser chromium -q
+          pytest -c e2e/pytest.ini e2e --browser chromium -q
 
       - name: Load test with a latency gate
         run: |
