@@ -42,18 +42,19 @@ Time matters, so the split is chronological and never random.
 
 ## Versions
 
-| | v1 | v2 (planned, phase 6) |
+| | v1 | v2 |
 |---|---|---|
 | Description | School term. First usable dataset, for the baseline | Adds 17 to 23 October, the first week of the Toussaint school holidays |
 | Training days | 6 to 14 October 2026 | 6 to 21 October 2026 |
 | Hold-out days | 15 and 16 October (Thursday, Friday) | 22 and 23 October (Thursday, Friday) |
-| Training rows | 1,226,545 | |
-| Hold-out rows | 235,638 | |
-| Stations | 1,504 | |
+| Training rows | 1,226,545 | 1,998,727 |
+| Hold-out rows | 235,638 | 188,199 |
+| Stations | 1,504 | 1,506 |
 | Git tag | `data-v1` | `data-v2` |
-| DVC hash (`data/<version>.dvc`) | `ea32670e499ee7b9899c21c4a3b6e9ca.dir` | |
+| DVC hash (`data/<version>.dvc`) | `ea32670e499ee7b9899c21c4a3b6e9ca.dir` | `1a7f2940ffff5f5d74ee9b5160a99400.dir` |
+| Raw files | `2026-10-05` to `2026-10-17` | `2026-10-05` to `2026-10-24` |
 
-**What changes between v1 and v2.** v2 adds one week of observations, and that week is a school holiday. Commuter stations behave differently on holidays, so a model trained on term weeks only is expected to do worse on the v2 hold-out than a model that has seen holiday days. That is the documented reason to retrain.
+**What changes between v1 and v2.** v2 adds one week of observations (772,182 more training rows), and that week is a school holiday. The first nine training days are identical to v1; the hold-out moves from 15 and 16 October to 22 and 23 October. Commuter stations behave differently on holidays, so a model trained on term weeks only is expected to do worse on the v2 hold-out than a model that has seen holiday days. That is the documented reason to retrain.
 
 **A known limit.** Both hold-outs are weekdays. On weekend days the model is about as good as the "no change" forecast and not better. See `README_experiments.md`.
 
