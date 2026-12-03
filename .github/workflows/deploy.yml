@@ -5,6 +5,13 @@ name: Deploy
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      rollback_drill:
+        description: Drill. Redeploy the current image, force the live check to fail, and let the automatic rollback restore it
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,6 +30,8 @@ env:
 jobs:
   deploy:
     name: Deploy to production and verify
+    # A manual run is only meaningful on main, where the production image comes from.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment:
@@ -87,11 +96,11 @@ jobs:
           python scripts/smoke_test.py "$APP_URL" \
             --station "$SMOKE_STATION" \
             --expect-revision "${{ steps.build.outputs.tree }}" \
-            --expect-version "${{ steps.champion.outputs.version }}" \
+            --expect-version "${{ inputs.rollback_drill && 'drill-forced-failure' || steps.champion.outputs.version }}" \
             --ready-timeout 900
 
       - name: Roll back to the previous image
-        if: failure() && steps.smoke.conclusion == 'failure' && steps.previous.outputs.revision != '' && steps.previous.outputs.revision != steps.build.outputs.tree
+        if: failure() && steps.smoke.conclusion == 'failure' && steps.previous.outputs.revision != '' && (steps.previous.outputs.revision != steps.build.outputs.tree || inputs.rollback_drill)
         env:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           RENDER_SERVICE_ID: ${{ vars.RENDER_SERVICE_ID }}
