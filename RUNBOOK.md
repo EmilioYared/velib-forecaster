@@ -98,6 +98,29 @@ $LOGS | jq -R -c 'fromjson? | select(.event == "model_loaded" or .event == "mode
 
 ---
 
+## Live accuracy degraded
+
+**What it means.** For 1 hour, the serving model's error on live data has been more than 0.3 bikes above the error of the no-change forecast. The model is currently doing worse than predicting "nothing will change".
+
+How it is measured: every 10 minutes the app takes the collector's snapshot from an hour ago, predicts every station with the serving model, and compares with the newest snapshot. `GET /accuracy` shows the latest result.
+
+**Severity.** Warning. **Review, then decide.** This is the one alert that speaks about the model itself, but a short dip is normal.
+
+**Know the normal pattern.** The model's advantage is in the rush hours, when stations empty and fill quickly. On the first day measured (3 December 2026, version 2, 17 hourly checks) it was 18% to 30% better than no change between 7:00 and 9:00 UTC and 13% better at 17:00, and within about 3% either way for the rest of the day, when bike counts barely move. Over the day: 1.52 bikes against 1.68, which is 9% better. The worst hour was 0.12 bikes above no change, so the threshold of 0.3 bikes for a full hour sits well above the normal pattern.
+
+**Check.**
+1. Dashboard panel "Live accuracy: model against no change". Is this the usual midday gap, or a new and larger one?
+2. Panel "Age of the live check". If it is old, the collector stopped and the number is stale: look at the Collect workflow and the Azure timer, not at the model.
+3. Panel "Drift per feature" and the Data drift alert. Degraded accuracy with drift points to a real change in how stations behave.
+4. Did the model version change? Compare with the "Model version served" panel and the `model_loaded` log lines.
+
+**Then decide.**
+- Started right after a promotion: run the **Rollback** workflow to the previous approved version. The live check then scores the restored model.
+- A lasting change in behaviour (holidays, a strike, a new season): build a dataset version that includes the new period and run **Continuous training**. The gates decide whether the retrained model replaces the champion.
+- Stale data: fix the collector. Nothing is wrong with the model.
+
+---
+
 ## After any incident
 
 - Note what happened, when, which `request_id` or run shows it, and what fixed it.
