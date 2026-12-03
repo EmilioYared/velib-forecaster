@@ -37,8 +37,8 @@ jobs:
       champion: ${{ steps.pipeline.outputs.champion }}
       previous: ${{ steps.pipeline.outputs.previous }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -76,7 +76,7 @@ jobs:
             echo "## Continuous training stopped before a decision. Nothing was changed." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: decision-${{ inputs.model_name }}-${{ inputs.dataset_version }}-${{ github.run_number }}
@@ -96,7 +96,7 @@ jobs:
       NEW_VERSION: ${{ needs.train.outputs.champion }}
       PREVIOUS_VERSION: ${{ needs.train.outputs.previous }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Ask the app to load the new champion
         id: reload
@@ -108,7 +108,7 @@ jobs:
           python3 scripts/smoke_test.py "$APP_URL" --station 213688169             --expect-version "$NEW_VERSION" --ready-timeout 300
           echo "## Live site now serves version $NEW_VERSION" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         if: failure() && env.PREVIOUS_VERSION != ''
         with:
           python-version: "3.12"
