@@ -89,6 +89,16 @@ jobs:
           size_mb=$(( $(docker image inspect "$IMAGE" --format '{{.Size}}') / 1000000 ))
           echo "Image size: ${size_mb} MB" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Scan the image for known vulnerabilities
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          # Fail on critical vulnerabilities that have a fix available.
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
       - name: Build the test model
         run: |
           pip install -r app/requirements.txt
