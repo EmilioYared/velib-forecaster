@@ -1,0 +1,94 @@
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: velib-forecaster
+    folder: Velib
+    interval: 30s
+    rules:
+      - uid: velib-api-down
+        title: API down
+        condition: C
+        for: 1m
+        noDataState: Alerting
+        execErrState: Alerting
+        labels:
+          severity: critical
+        annotations:
+          summary: The API has not answered Prometheus for 1 minute.
+          description: "No prediction can be served. Runbook: RUNBOOK.md, section API down."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 120, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: up{job="api"}
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+
+      - uid: velib-high-error-rate
+        title: High error rate
+        condition: C
+        for: 0s
+        # No failed request yet means no data, which is the healthy state.
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: More than 5% of /predict requests failed with a 5xx status over the last 2 minutes.
+          description: "Users are getting errors. Runbook: RUNBOOK.md, section High error rate."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: >-
+                100 * sum(rate(http_requests_total{job="api",path="/predict",status=~"5.."}[2m]))
+                / sum(rate(http_requests_total{job="api",path="/predict"}[2m]))
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [5] }
+
+      - uid: velib-data-drift
+        title: Data drift
+        condition: C
+        for: 2m
+        # A restart clears the drift metric. That must not send an email.
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: "The inputs of feature {{ $labels.feature }} have moved away from the champion's training data (PSI at or above 0.20 for 2 minutes)."
+          description: "Investigate before doing anything. Drift is a reason to look, not a reason to retrain automatically. Runbook: RUNBOOK.md, section Data drift."
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              expr: feature_drift{job="api"}
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gte, params: [0.2] }
