@@ -101,8 +101,30 @@ What this says:
 - **Retraining the baseline configuration is not enough.** On v2 it reaches 4.1%, below the floor. The gate rejects it.
 - **Two changes fix most of it.** The station profile was computed from the same rows the model trained on, so each row's profile contained its own answer and the model learned to trust it too much. Computing it without the row's own day, and shrinking rarely seen station/hour profiles towards zero, removes that leak. Training on absolute error optimises the metric we report.
 
+## On live data
+
+The hold-out numbers above come from October. Since 3 December the app also scores the serving model on current data: every ten minutes it predicts all stations from the collector's snapshot of an hour ago and compares with the newest snapshot (`GET /accuracy`, and the dashboard).
+
+First day, version 2, one check per hour on 3 December 2026 (UTC):
+
+| Truth at | Model | No change | Gain |
+|---|---|---|---|
+| 07:02 | 2.175 | 2.656 | +18.1% |
+| 08:02 | 3.023 | 4.329 | +30.2% |
+| 09:03 | 2.773 | 3.382 | +18.0% |
+| 11:03 | 1.488 | 1.464 | -1.6% |
+| 14:03 | 1.539 | 1.510 | -1.9% |
+| 16:03 | 2.114 | 1.993 | -6.1% |
+| 17:03 | 2.363 | 2.708 | +12.7% |
+| **17 hourly checks** | **1.524** | **1.678** | **+9.1%** |
+
+This is data from six weeks after the training period. The model earns its place in the rush hours and is level with no change when bike counts barely move.
+
+**Shadow mode on production.** Version 1 was set as the challenger of version 2 on 3 December. Both score the same snapshots. First reading, truth at 19:03 UTC over 1,497 stations: champion (version 2) 2.506, challenger (version 1) 2.676, no change 2.785. On live data the promoted version is ahead of the one it replaced, by 0.17 bikes, in line with the 0.127 measured on the hold-out when it was promoted.
+
 ## Known limits
 
+- **Outside the rush hours.** In the middle of the day and at night the model is within a few percent of the naive forecast, sometimes slightly worse (see the live table above).
 - **Weekends.** On weekend days the tuned model is about as good as the naive forecast, not better (MAE 1.509 against 1.503 on 24 and 25 October). The training data contains only one or two weekends. Both hold-outs are weekdays, so the reported gains describe weekdays.
 - **Short history.** Three weeks of data. Seasonal effects, weather and events are not modelled.
 - **Model files depend on the serving code.** The saved model refers to `ml/model.py`, which ships in the image. A change to that file must stay compatible with the registered versions that can still be rolled back to.
