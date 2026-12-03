@@ -29,6 +29,7 @@ import yaml
 from sklearn.ensemble import HistGradientBoostingRegressor
 
 from ml.contract import validate
+from ml.drift import PROFILE_ARTIFACT, training_profile
 from ml.model import (
     FEATURES,
     HORIZON_MINUTES,
@@ -186,6 +187,9 @@ def log_run(
             mlflow.log_artifacts(tmp, artifact_path="evaluation")
         mlflow.log_artifact(str(dataset_dir / "meta.json"), artifact_path="dataset")
         mlflow.log_dict(params, "params.yaml")
+        # The reference for drift monitoring: how the features looked in training.
+        train = pd.read_parquet(dataset_dir / "train.parquet")
+        mlflow.log_dict(training_profile(model.features(train)), PROFILE_ARTIFACT)
         mlflow.pyfunc.log_model(
             artifact_path="model",
             python_model=model,

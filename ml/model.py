@@ -86,11 +86,15 @@ class VelibForecaster(PythonModel):
         """Stations seen in training. The app refuses any other station."""
         return frozenset(int(station) for station in self.fill.index)
 
-    def predict(self, context: Any, model_input: pd.DataFrame, params: Any = None) -> np.ndarray:
+    def features(self, model_input: pd.DataFrame) -> pd.DataFrame:
+        """The feature table the estimator sees for these raw rows."""
         missing = [column for column in RAW_COLUMNS if column not in model_input.columns]
         if missing:
             raise ValueError(f"missing input columns: {missing}")
-        features = build_features(model_input[RAW_COLUMNS], self.flow, self.fill)
+        return build_features(model_input[RAW_COLUMNS], self.flow, self.fill)
+
+    def predict(self, context: Any, model_input: pd.DataFrame, params: Any = None) -> np.ndarray:
+        features = self.features(model_input)
         change = self.estimator.predict(features)
         capacity = features["capacity"].to_numpy()
         return np.clip(features["bikes"].to_numpy() + change, 0, capacity)

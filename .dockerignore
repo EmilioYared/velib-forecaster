@@ -6,6 +6,7 @@
 ml/*
 !ml/__init__.py
 !ml/model.py
+!ml/drift.py
 
 **/__pycache__
 **/*.pyc

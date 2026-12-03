@@ -8,6 +8,7 @@ rows for five stations, so it needs no dataset and no registry.
 
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingRegressor
 
+from ml.drift import PROFILE_ARTIFACT, training_profile
 from ml.model import VelibForecaster, add_time_columns, build_features, fit_profiles
 
 TEST_STATIONS = (1001, 1002, 1003, 1004, 1005)
@@ -54,11 +56,14 @@ def build_test_model() -> VelibForecaster:
 def save_test_model(path: Path, version: str = TEST_VERSION) -> Path:
     if path.exists():
         shutil.rmtree(path)
+    model = build_test_model()
     mlflow.pyfunc.save_model(
         path=str(path),
-        python_model=build_test_model(),
+        python_model=model,
         metadata={"version": version, "dataset_version": "synthetic"},
     )
+    profile = training_profile(model.features(synthetic_rows()))
+    (path / PROFILE_ARTIFACT).write_text(json.dumps(profile), encoding="utf-8")
     return path
 
 
