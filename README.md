@@ -108,6 +108,29 @@ docker compose up --build
 python scripts/smoke_test.py http://localhost:8000 --station 1001 --expect-version test-1
 ```
 
+## Monitoring
+
+`docker compose up --build -d` starts the API with Prometheus and Grafana.
+
+| | |
+|---|---|
+| Prometheus | http://localhost:9090/targets. Scrapes the local API every 5 seconds and the production service every 30 seconds |
+| Grafana | http://localhost:3000 (admin / admin). Dashboard **Vélib' Forecaster API** in the folder Velib, with a **Service** selector for local or production |
+| Dashboard panels | Model version served, API up, requests per second, share of 5xx, 95th percentile latency, predictions per class, drift per feature with the 0.20 line, predictions by model version |
+| Alerts, by email | **API down** (1 minute), **High error rate** (more than 5% of `/predict` in 5xx over 2 minutes), **Data drift** (a feature at or above 0.20 for 2 minutes: investigate, do not retrain automatically) |
+
+Everything is provisioned from files in `monitoring/`: the data source, the dashboard (`monitoring/dashboard.json`), the alert rules and the email contact point. Mail settings come from `.env` (`SMTP_*`, `ALERT_EMAIL`).
+
+Exercise it with recorded rows:
+
+```bash
+python scripts/replay.py --file data/v2/train.parquet --shuffle             # normal traffic
+python scripts/replay.py --file data/v2/train.parquet --shuffle --shift 0.2 # stations emptied: drift
+python scripts/replay.py --file data/v2/train.parquet --limit 300 --rate 5 --broken  # 5xx
+```
+
+What to do when an alert arrives is in [RUNBOOK.md](RUNBOOK.md).
+
 ## Collector
 
 The collector saves one snapshot of all stations every 15 minutes to `raw/YYYY/MM/DD/HHMM.json.gz` (UTC) in Azure Blob Storage. It validates the feed before it writes: a stale, too small or mostly malformed feed is refused and nothing is uploaded.
@@ -143,6 +166,7 @@ Deployment details, the twelve factors and how to reproduce a deployment are in 
 - `data/`: DVC pointers to the dataset versions stored in Azure
 - `collector/`: scheduled Vélib' snapshot collector
 - `infra/`: Azure resources as code (collector timer)
+- `monitoring/`: Prometheus configuration, Grafana dashboard, alert rules
 - `scripts/`: test model builder and smoke test
 - `tests/`: automated tests
 - `.github/workflows/`: GitHub Actions
