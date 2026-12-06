@@ -106,6 +106,13 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const state = { stations: [], byId: new Map(), selected: null, map: null, markers: new Map() };
+const parisTime = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+function formatParisTime(timestamp) {
+  return parisTime.format(new Date(timestamp)) + " (Paris time)";
+}
 
 async function getJson(url, options) {
   const response = await fetch(url, options);
@@ -149,7 +156,7 @@ async function loadAccuracy() {
   }
   const note = document.createElement("p"); note.className = "muted"; note.style.margin = "10px 0 0";
   const gain = 100 * body.gain_over_naive;
-  const when = new Date(body.observed_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const when = formatParisTime(body.observed_at);
   text(note, `Average error in bikes over ${body.stations} stations, checked against the real counts at ${when}. ` +
     (gain >= 0 ? `The model is ${gain.toFixed(0)}% better than assuming nothing changes.` : `Right now the model is ${Math.abs(gain).toFixed(0)}% worse than assuming nothing changes.`));
   box.append(bars, note);
@@ -199,14 +206,16 @@ function showError(message) {
 function showPrediction(body) {
   const box = $("result");
   box.hidden = false; box.className = ""; box.replaceChildren();
-  const change = body.predicted_bikes - body.current_bikes;
+  const roundedPrediction = Math.round(body.predicted_bikes);
+  const change = roundedPrediction - body.current_bikes;
   const big = document.createElement("div"); big.className = "big"; big.dataset.testid = "predicted";
-  text(big, body.predicted_bikes.toFixed(1) + " ");
+  text(big, roundedPrediction + " ");
+  big.title = "Model prediction: " + body.predicted_bikes.toFixed(1) + " bikes";
   const unit = document.createElement("small"); text(unit, "bikes in 60 minutes"); big.append(unit);
   const trend = document.createElement("div"); trend.className = "trend";
-  text(trend, Math.abs(change) < 0.5 ? "→ about the same as now" : change > 0 ? `↑ about ${change.toFixed(1)} more than now` : `↓ about ${Math.abs(change).toFixed(1)} fewer than now`);
+  text(trend, change === 0 ? "→ about the same as now" : change > 0 ? `↑ about ${change} more than now` : `↓ about ${Math.abs(change)} fewer than now`);
   const detail = document.createElement("p"); detail.className = "muted"; detail.style.margin = "8px 0 0";
-  const at = new Date(body.predicted_for).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const at = formatParisTime(body.predicted_for);
   text(detail, `Now: ${body.current_bikes} bikes of ${body.capacity} (${body.input_source === "live" ? "live state" : "your what-if"}). ` +
     `Forecast for ${at}. Answered by model version ${body.model.version}.`);
   box.append(big, trend, detail);
